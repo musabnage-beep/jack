@@ -1,0 +1,191 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  driverEarningsQuerySchema,
+  driverOrderActionSchema,
+  driverOrderQuerySchema,
+  driverShiftSchema,
+  type DriverEarningsDto,
+  type DriverEarningsQuery,
+  type DriverOrderActionInput,
+  type DriverOrderQuery,
+  type DriverProfileDto,
+  type DriverShiftInput,
+  type OrderDto,
+  type Paginated,
+} from '@jack/contracts';
+
+import { CurrentDriver, CurrentUser, Roles } from '../auth/decorators';
+import { DriverService } from './driver.service';
+import { IdempotencyService } from '../common/idempotency/idempotency.service';
+import { OrdersService } from '../orders/orders.service';
+import { zodBody, zodQuery } from '../common/validation/zod.pipe';
+import type { RequestDriver, RequestUser } from '../auth/auth.types';
+
+/** The key's scope. One per order, so two orders never share a claim. */
+function actionEndpoint(orderId: string): string {
+  return `POST /driver/orders/${orderId}/actions`;
+}
+
+/**
+ * Everything the Driver App is allowed to reach.
+ *
+ * Read the routes and notice what none of them take: there is no driver id
+ * anywhere, in a path, a query or a body. Every one of them is scoped by
+ * `@CurrentDriver()`, which is the courier record the guard resolved from the
+ * session. A driver asking for "orders" is asking for *their* orders because
+ * there is no way to phrase the other question.
+ *
+ * `@Roles('driver')` sits on the class, so an employee or an admin reaching in
+ * here is refused too. That is deliberate rather than an oversight: a dispatcher
+ * who needs to see a driver's work looks at the branch queue in the Employee
+ * Dashboard, which is scoped by branch and shows the courier on each order.
+ * Giving staff a second, driver-shaped view of the same data would be two
+ * answers to one question.
+ *
+ * Orders are served by `OrdersService`, the same object the customer and staff
+ * controllers use. There is no parallel order pipeline for drivers: a status
+ * change from here locks the same row, resolves through the same state machine
+ * and writes the same audit event as one from the dashboard.
+ */
+@ApiBearerAuth()
+@ApiTags('driver')
+@Roles('driver')
+@Controller('driver')
+export class DriverController {
+  constructor(
+    private readonly drivers: DriverService,
+    private readonly orders: OrdersService,
+    private readonly idempotency: IdempotencyService,
+  ) {}
+
+  /* -------------------------------- identity ------------------------------- */
+
+  @Get('me')
+  me(@CurrentDriver() driver: RequestDriver): Promise<DriverProfileDto> {
+    return this.drivers.profile(driver);
+  }
+
+  /**
+   * Start or end a shift.
+   *
+   * The body is `{ action }` and never `{ availability }`. A server that
+   * accepted a state would be letting the phone in the driver's pocket declare
+   * the fact dispatch depends on; a server that accepts an intent gets to decide
+   * whether it is allowed and what the result is.
+   */
+  @Patch('me/availability')
+  changeShift(
+    @CurrentDriver() driver: RequestDriver,
+    @Body(zodBody(driverShiftSchema)) body: DriverShiftInput,
+  ): Promise<DriverProfileDto> {
+    return this.drivers.changeShift(driver, body);
+  }
+
+  /**
+   * "Still here." Answers the whole profile so the app can reconcile a state an
+   * employee changed while the screen was idle, in the request it was already
+   * making anyway.
+   */
+  @Post('me/heartbeat')
+  heartbeat(@CurrentDriver() driver: RequestDriver): Promise<DriverProfileDto> {
+    return this.drivers.heartbeat(driver);
+  }
+
+  /* --------------------------------- orders -------------------------------- */
+
+  @Get('orders')
+  listOrders(
+    @CurrentDriver() driver: RequestDriver,
+    @Query(zodQuery(driverOrderQuerySchema)) query: DriverOrderQuery,
+  ): Promise<Paginated<OrderDto>> {
+    return this.orders.listForDriver(driver, query);
+  }
+
+  @Get('orders/:orderId')
+  findOrder(
+    @CurrentDriver() driver: RequestDriver,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ): Promise<OrderDto> {
+    return this.orders.findOneForDriver(driver, orderId);
+  }
+
+  /**
+   * Report a delivery step.
+   *
+   * `user.id` is the actor written to the audit trail and `driver` is the
+   * ownership check; they are different things and both come from the session.
+   *
+   * `Idempotency-Key` is honoured but not required, and the difference from
+   * checkout is deliberate. Checkout demands one because a repeat there creates
+   * a second order out of nothing. Here a repeat is a repeat of something that
+   * already happened, and the service recognises it from the order's own status
+   * without any help from the client - so a key is an optimisation, not the
+   * safety net. Demanding one would only mean a driver on an old build could not
+   * report a delivery at all.
+   *
+   * What the key buys is the narrow case status cannot answer: the reply to the
+   * first attempt was lost, and the retry arrives while that attempt is still
+   * running. Status says the step has not happened yet, because it has not
+   * committed yet; the key says "this exact request is already in flight" and
+   * the driver waits instead of queueing a second transition behind the first.
+   */
+  @Post('orders/:orderId/actions')
+  async act(
+    @CurrentUser() user: RequestUser,
+    @CurrentDriver() driver: RequestDriver,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body(zodBody(driverOrderActionSchema)) body: DriverOrderActionInput,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ): Promise<OrderDto> {
+    const key = idempotencyKey?.trim();
+    if (!key) return this.orders.actAsDriver(driver, user.id, orderId, body);
+
+    const claim = await this.idempotency.claim<OrderDto>({
+      key,
+      userId: user.id,
+      endpoint: actionEndpoint(orderId),
+      body,
+    });
+
+    if (claim.replayed) return claim.body;
+
+    try {
+      const order = await this.orders.actAsDriver(driver, user.id, orderId, body);
+      await this.idempotency.complete(claim.claimId, HttpStatus.CREATED, order);
+      return order;
+    } catch (error) {
+      // A refused step must not hold the key. A driver whose "delivered" was
+      // rejected because the branch had just cancelled the order needs to be
+      // able to report what actually happened, on the same key their app
+      // generated for this tap.
+      await this.idempotency.release(claim.claimId);
+      throw error;
+    }
+  }
+
+  /* -------------------------------- earnings ------------------------------- */
+
+  /**
+   * Aggregated in SQL over delivered orders only, so the figure does not depend
+   * on how many pages of history the app happened to fetch.
+   */
+  @Get('earnings')
+  earnings(
+    @CurrentDriver() driver: RequestDriver,
+    @Query(zodQuery(driverEarningsQuerySchema)) query: DriverEarningsQuery,
+  ): Promise<DriverEarningsDto> {
+    return this.orders.earningsForDriver(driver, query);
+  }
+}

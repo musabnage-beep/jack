@@ -1,0 +1,31 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "outDir": "./dist",
+    "rootDir": "./",
+    "baseUrl": "./",
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "isolatedModules": false,
+    "declaration": false,
+    "declarationMap": false,
+    "noEmit": false,
+    "paths": {
+      "@/*": ["src/*"],
+      // Extensionless on purpose. The package ships only an `exports` field,
+      // which `moduleResolution: Node` cannot read, so it has to be pointed at
+      // by hand - but `tsx` honours these paths at runtime as well. Naming the
+      // declaration file directly made the local database script *execute*
+      // `index.d.ts`. Without an extension each resolver appends its own: `tsc`
+      // finds `index.d.ts`, node finds `index.js`.
+      "embedded-postgres": ["node_modules/embedded-postgres/dist/index"]
+    }
+  },
+  "include": ["src/**/*", "prisma/**/*", "test/**/*", "scripts/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

@@ -1,0 +1,1056 @@
+// Jack Market - PostgreSQL schema.
+//
+// Conventions enforced throughout:
+//  * All money is a non-negative Int of halalas (1 SAR = 100). Never Float/Decimal.
+//  * All timestamps are timestamptz; the app treats Asia/Riyadh as the display zone.
+//  * Per-branch price and stock live in BranchProduct, which is the row locked at checkout.
+//  * Courier is the delivery person. Most rows are reference data with no account;
+//    one an admin gives a `user` becomes a driver who can sign in and report on the
+//    orders assigned to them. Same row either way, so a delivery recorded before the
+//    account existed still names who carried it.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// ---------------------------------------------------------------- enums
+
+/// `branch_manager` is branch staff with authority over one branch's own
+/// configuration - its staff, its settings, its statistics. It is pinned to a
+/// branch exactly as `employee` is; the extra authority never crosses branches.
+enum UserRole {
+  customer
+  employee
+  branch_manager
+  admin
+  driver
+}
+
+/// Whether a driver may be handed a delivery right now. Maintained by the server:
+/// the app posts an intent to start or end a shift and never a state.
+enum DriverAvailability {
+  offline
+  online
+  busy
+}
+
+enum UserStatus {
+  active
+  suspended
+  deleted
+}
+
+enum Locale {
+  ar
+  en
+}
+
+enum OrderStatus {
+  pending
+  confirmed
+  preparing
+  ready
+  delivery_requested
+  courier_assigned
+  /// The driver has read the assignment and agreed to carry it. Distinct from
+  /// courier_assigned, which only means a dispatcher pointed at them.
+  driver_accepted
+  /// The driver is at the branch counter, empty-handed. The store's cue to bring
+  /// the bag out, and the start of the only interval that measures how long that
+  /// takes.
+  driver_at_store
+  picked_up
+  out_for_delivery
+  /// At the customer's door, before the handover.
+  arrived
+  delivered
+  cancelled
+  delivery_failed
+}
+
+enum PaymentMethod {
+  card
+  apple_pay
+  stc_pay
+  wallet
+  cod
+}
+
+enum PaymentStatus {
+  pending
+  authorized
+  paid
+  failed
+  refunded
+  partially_refunded
+}
+
+enum FulfillmentType {
+  delivery
+  pickup
+}
+
+enum DiscountType {
+  percentage
+  fixed
+}
+
+enum InventoryMovementReason {
+  order_placed
+  order_cancelled
+  restock
+  manual_adjustment
+  damaged
+  expired
+  stock_take
+}
+
+enum AddressLabel {
+  home
+  work
+  other
+}
+
+enum ProductUnit {
+  piece
+  kg
+  gram
+  litre
+  ml
+  pack
+  box
+}
+
+enum ActorRole {
+  customer
+  employee
+  branch_manager
+  admin
+  driver
+  system
+}
+
+enum OtpPurpose {
+  login
+  register
+  verify_phone
+}
+
+enum VehicleType {
+  motorcycle
+  car
+  van
+  other
+}
+
+enum IdempotencyState {
+  in_progress
+  completed
+  failed
+}
+
+/// ---------------------------------------------------------------- identity
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  role         UserRole
+  status       UserStatus @default(active)
+  fullName     String     @map("full_name") @db.VarChar(120)
+  /// E.164. Unique across the platform; the customer login identity.
+  phone        String?    @unique @db.VarChar(20)
+  /// Staff login identity. Customers may optionally add one for receipts.
+  email        String?    @unique @db.VarChar(160)
+  passwordHash String?    @map("password_hash") @db.VarChar(255)
+  locale       Locale     @default(ar)
+
+  /// Branch staff - `employee` and `branch_manager` - are scoped to exactly one
+  /// branch. Null for everyone else, drivers included: a driver's branch lives on
+  /// their courier record, and putting it here too would hand them the branch
+  /// authority every staff scope check reads.
+  branchId String? @map("branch_id") @db.Uuid
+  branch   Branch? @relation("BranchEmployees", fields: [branchId], references: [id], onDelete: Restrict)
+
+  phoneVerifiedAt DateTime? @map("phone_verified_at") @db.Timestamptz(3)
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(3)
+  lastLoginAt     DateTime? @map("last_login_at") @db.Timestamptz(3)
+
+  /// Brute-force protection for the staff password login.
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until") @db.Timestamptz(3)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  sessions           Session[]
+  addresses          Address[]
+  carts              Cart[]
+  orders             Order[]             @relation("CustomerOrders")
+  orderStatusEvents  OrderStatusEvent[]
+  inventoryMovements InventoryMovement[]
+  couponRedemptions  CouponRedemption[]
+  auditLogs          AuditLog[]
+  notifications      Notification[]
+  refundsRequested   Refund[]            @relation("RefundRequestedBy")
+
+  /// Set only on a `driver` account. The courier record is the delivery identity;
+  /// this is the credential attached to it.
+  courierProfile Courier? @relation("DriverAccount")
+
+  @@index([role, status])
+  @@index([branchId])
+  @@map("users")
+}
+
+/// One row per signed-in device. Refresh tokens rotate; reuse of a retired token
+/// revokes the whole family, which is how token theft is detected.
+model Session {
+  id     String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// SHA-256 of the refresh token. The raw token is never stored.
+  refreshTokenHash String @unique @map("refresh_token_hash") @db.VarChar(64)
+
+  /// Set when this token is rotated, pointing at its replacement.
+  replacedById  String?   @map("replaced_by_id") @db.Uuid
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(3)
+  revokedReason String?   @map("revoked_reason") @db.VarChar(80)
+
+  userAgent String?  @map("user_agent") @db.VarChar(300)
+  ipAddress String?  @map("ip_address") @db.VarChar(64)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+/// Short-lived phone verification codes. Only the hash is persisted.
+model OtpCode {
+  id         String     @id @default(uuid()) @db.Uuid
+  phone      String     @db.VarChar(20)
+  codeHash   String     @map("code_hash") @db.VarChar(64)
+  purpose    OtpPurpose
+  attempts   Int        @default(0)
+  consumedAt DateTime?  @map("consumed_at") @db.Timestamptz(3)
+  expiresAt  DateTime   @map("expires_at") @db.Timestamptz(3)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([phone, purpose, consumedAt])
+  @@index([expiresAt])
+  @@map("otp_codes")
+}
+
+model Address {
+  id     String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  label            AddressLabel @default(home)
+  recipientName    String       @map("recipient_name") @db.VarChar(120)
+  recipientPhone   String       @map("recipient_phone") @db.VarChar(20)
+  city             String       @db.VarChar(80)
+  district         String       @db.VarChar(80)
+  street           String       @db.VarChar(160)
+  buildingNo       String?      @map("building_no") @db.VarChar(20)
+  apartmentNo      String?      @map("apartment_no") @db.VarChar(20)
+  additionalNumber String?      @map("additional_number") @db.VarChar(20)
+  postalCode       String?      @map("postal_code") @db.VarChar(10)
+  notes            String?      @db.VarChar(300)
+
+  latitude  Float
+  longitude Float
+
+  isDefault Boolean   @default(false) @map("is_default")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  orders Order[]
+
+  @@index([userId, deletedAt])
+  @@map("addresses")
+}
+
+/// ---------------------------------------------------------------- branches
+
+model Branch {
+  id     String  @id @default(uuid()) @db.Uuid
+  code   String  @unique @db.VarChar(40)
+  nameAr String  @map("name_ar") @db.VarChar(120)
+  nameEn String? @map("name_en") @db.VarChar(120)
+
+  addressAr String  @map("address_ar") @db.VarChar(200)
+  addressEn String? @map("address_en") @db.VarChar(200)
+  cityAr    String  @map("city_ar") @db.VarChar(80)
+  cityEn    String? @map("city_en") @db.VarChar(80)
+  phone     String  @db.VarChar(20)
+
+  latitude             Float
+  longitude            Float
+  /// Straight-line coverage radius in metres.
+  deliveryRadiusMeters Int   @map("delivery_radius_meters")
+
+  /// Halalas.
+  deliveryFee           Int  @map("delivery_fee")
+  freeDeliveryThreshold Int? @map("free_delivery_threshold")
+  minimumOrderAmount    Int  @default(0) @map("minimum_order_amount")
+  preparationMinutes    Int  @default(30) @map("preparation_minutes")
+
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  employees          User[]              @relation("BranchEmployees")
+  hours              BranchHours[]
+  branchProducts     BranchProduct[]
+  inventoryMovements InventoryMovement[]
+  carts              Cart[]
+  orders             Order[]
+  couriers           Courier[]
+  couponBranches     CouponBranch[]
+
+  @@index([isActive, deletedAt])
+  @@map("branches")
+}
+
+model BranchHours {
+  id       String @id @default(uuid()) @db.Uuid
+  branchId String @map("branch_id") @db.Uuid
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  /// 0 = Sunday .. 6 = Saturday.
+  dayOfWeek Int     @map("day_of_week")
+  /// "HH:mm" in Asia/Riyadh.
+  opensAt   String  @map("opens_at") @db.VarChar(5)
+  closesAt  String  @map("closes_at") @db.VarChar(5)
+  isClosed  Boolean @default(false) @map("is_closed")
+
+  @@unique([branchId, dayOfWeek])
+  @@map("branch_hours")
+}
+
+/// ---------------------------------------------------------------- catalog
+
+model Category {
+  id     String  @id @default(uuid()) @db.Uuid
+  slug   String  @unique @db.VarChar(80)
+  nameAr String  @map("name_ar") @db.VarChar(120)
+  nameEn String? @map("name_en") @db.VarChar(120)
+
+  imageUrl String? @map("image_url") @db.VarChar(500)
+  iconName String? @map("icon_name") @db.VarChar(60)
+
+  parentId String?    @map("parent_id") @db.Uuid
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children Category[] @relation("CategoryTree")
+
+  sortOrder Int       @default(0) @map("sort_order")
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  products Product[]
+
+  @@index([parentId, sortOrder])
+  @@index([isActive, deletedAt])
+  @@map("categories")
+}
+
+/// Shared catalog definition. Price and stock are NOT here - see BranchProduct.
+model Product {
+  id            String  @id @default(uuid()) @db.Uuid
+  sku           String  @unique @db.VarChar(64)
+  slug          String  @unique @db.VarChar(120)
+  barcode       String? @unique @db.VarChar(64)
+  nameAr        String  @map("name_ar") @db.VarChar(160)
+  nameEn        String? @map("name_en") @db.VarChar(160)
+  descriptionAr String? @map("description_ar") @db.Text
+  descriptionEn String? @map("description_en") @db.Text
+
+  categoryId String   @map("category_id") @db.Uuid
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  /// Halalas. Default used when a branch does not override the price.
+  basePrice      Int  @map("base_price")
+  compareAtPrice Int? @map("compare_at_price")
+
+  unit         ProductUnit @default(piece)
+  stepQuantity Int         @default(1) @map("step_quantity")
+  images       String[]    @default([])
+
+  isActive  Boolean   @default(true) @map("is_active")
+  sortOrder Int       @default(0) @map("sort_order")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  branchProducts     BranchProduct[]
+  inventoryMovements InventoryMovement[]
+  cartItems          CartItem[]
+  orderItems         OrderItem[]
+
+  @@index([categoryId, isActive])
+  @@index([isActive, deletedAt])
+  @@map("products")
+}
+
+/// Per-branch availability, price override and stock.
+/// This row is SELECT ... FOR UPDATE locked during checkout.
+model BranchProduct {
+  id        String  @id @default(uuid()) @db.Uuid
+  branchId  String  @map("branch_id") @db.Uuid
+  productId String  @map("product_id") @db.Uuid
+  branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  /// Halalas. Null inherits Product.basePrice.
+  price Int?
+
+  /// A CHECK constraint added in the migration guarantees this never goes below zero.
+  stockQuantity     Int     @default(0) @map("stock_quantity")
+  lowStockThreshold Int     @default(5) @map("low_stock_threshold")
+  isAvailable       Boolean @default(true) @map("is_available")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([branchId, productId])
+  @@index([branchId, isAvailable])
+  @@index([branchId, stockQuantity])
+  @@map("branch_products")
+}
+
+/// Append-only stock ledger. Every change to BranchProduct.stockQuantity writes one row.
+model InventoryMovement {
+  id        String  @id @default(uuid()) @db.Uuid
+  branchId  String  @map("branch_id") @db.Uuid
+  productId String  @map("product_id") @db.Uuid
+  branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  /// Negative for consumption, positive for restock.
+  delta          Int
+  quantityBefore Int                     @map("quantity_before")
+  quantityAfter  Int                     @map("quantity_after")
+  reason         InventoryMovementReason
+  note           String?                 @db.VarChar(300)
+
+  orderId String? @map("order_id") @db.Uuid
+  order   Order?  @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  actorId String? @map("actor_id") @db.Uuid
+  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([branchId, productId, createdAt])
+  @@index([orderId])
+  @@map("inventory_movements")
+}
+
+/// ---------------------------------------------------------------- cart
+
+/// Server-owned cart. One active cart per customer per branch.
+model Cart {
+  id       String @id @default(uuid()) @db.Uuid
+  userId   String @map("user_id") @db.Uuid
+  branchId String @map("branch_id") @db.Uuid
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  items CartItem[]
+
+  @@unique([userId, branchId])
+  @@map("carts")
+}
+
+/// Quantity only. No price is ever stored on a cart line; it is resolved live from
+/// BranchProduct so a stale client cannot pin an old price.
+model CartItem {
+  id        String  @id @default(uuid()) @db.Uuid
+  cartId    String  @map("cart_id") @db.Uuid
+  productId String  @map("product_id") @db.Uuid
+  cart      Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  quantity Int
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([cartId, productId])
+  @@map("cart_items")
+}
+
+/// ---------------------------------------------------------------- orders
+
+model Order {
+  id          String @id @default(uuid()) @db.Uuid
+  /// Human-facing sequential reference, e.g. JM-2026-000123.
+  orderNumber String @unique @map("order_number") @db.VarChar(32)
+
+  customerId String @map("customer_id") @db.Uuid
+  customer   User   @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
+
+  branchId String @map("branch_id") @db.Uuid
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  status          OrderStatus     @default(pending)
+  paymentStatus   PaymentStatus   @default(pending) @map("payment_status")
+  paymentMethod   PaymentMethod   @map("payment_method")
+  fulfillmentType FulfillmentType @default(delivery) @map("fulfillment_type")
+
+  /// Money, all halalas, all computed server-side by computeOrderTotals().
+  subtotal       Int
+  discountAmount Int @default(0) @map("discount_amount")
+  taxableAmount  Int @map("taxable_amount")
+  vatAmount      Int @map("vat_amount")
+  deliveryFee    Int @default(0) @map("delivery_fee")
+  total          Int
+
+  /// Snapshot of the tax configuration in force when the order was placed.
+  vatBasisPoints   Int     @map("vat_basis_points")
+  pricesIncludeVat Boolean @map("prices_include_vat")
+
+  couponId   String? @map("coupon_id") @db.Uuid
+  coupon     Coupon? @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  couponCode String? @map("coupon_code") @db.VarChar(32)
+
+  /// Live reference, kept for "reorder to the same place".
+  addressId String?  @map("address_id") @db.Uuid
+  address   Address? @relation(fields: [addressId], references: [id], onDelete: SetNull)
+
+  /// Immutable snapshot. Editing the saved address must not rewrite order history.
+  shipRecipientName  String? @map("ship_recipient_name") @db.VarChar(120)
+  shipRecipientPhone String? @map("ship_recipient_phone") @db.VarChar(20)
+  shipCity           String? @map("ship_city") @db.VarChar(80)
+  shipDistrict       String? @map("ship_district") @db.VarChar(80)
+  shipStreet         String? @map("ship_street") @db.VarChar(160)
+  shipBuildingNo     String? @map("ship_building_no") @db.VarChar(20)
+  shipApartmentNo    String? @map("ship_apartment_no") @db.VarChar(20)
+  shipNotes          String? @map("ship_notes") @db.VarChar(300)
+  shipLatitude       Float?  @map("ship_latitude")
+  shipLongitude      Float?  @map("ship_longitude")
+
+  notes              String?   @db.VarChar(500)
+  placedAt           DateTime  @default(now()) @map("placed_at") @db.Timestamptz(3)
+  estimatedReadyAt   DateTime? @map("estimated_ready_at") @db.Timestamptz(3)
+  deliveredAt        DateTime? @map("delivered_at") @db.Timestamptz(3)
+  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  cancellationReason String?   @map("cancellation_reason") @db.VarChar(300)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  items              OrderItem[]
+  statusEvents       OrderStatusEvent[]
+  delivery           Delivery?
+  payments           Payment[]
+  refunds            Refund[]
+  inventoryMovements InventoryMovement[]
+  couponRedemptions  CouponRedemption[]
+
+  @@index([branchId, status, placedAt])
+  @@index([customerId, placedAt])
+  @@index([status, placedAt])
+  @@index([paymentStatus])
+  @@map("orders")
+}
+
+/// Price snapshot at the moment of checkout. Never recalculated afterwards.
+model OrderItem {
+  id        String  @id @default(uuid()) @db.Uuid
+  orderId   String  @map("order_id") @db.Uuid
+  productId String  @map("product_id") @db.Uuid
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  productNameAr   String  @map("product_name_ar") @db.VarChar(160)
+  productNameEn   String? @map("product_name_en") @db.VarChar(160)
+  productImageUrl String? @map("product_image_url") @db.VarChar(500)
+  sku             String  @db.VarChar(64)
+
+  /// Halalas, as resolved from BranchProduct inside the checkout transaction.
+  unitPrice Int @map("unit_price")
+  quantity  Int
+  lineTotal Int @map("line_total")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([orderId, productId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+/// Append-only audit of every status change, including who made it.
+model OrderStatusEvent {
+  id      String @id @default(uuid()) @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  fromStatus OrderStatus? @map("from_status")
+  toStatus   OrderStatus  @map("to_status")
+
+  actorId   String?   @map("actor_id") @db.Uuid
+  actor     User?     @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorRole ActorRole @map("actor_role")
+
+  note      String?  @db.VarChar(300)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([orderId, createdAt])
+  @@map("order_status_events")
+}
+
+/// ---------------------------------------------------------------- delivery
+
+/// Whoever physically carries an order.
+///
+/// By default this is reference data: a name, a number and a vehicle, recorded by
+/// an employee so the store knows who took what. An external company's rider has no
+/// reason to hold a Jack Market credential and most rows stay exactly this.
+///
+/// `userId` is what turns one of these into a *driver*. An administrator links the
+/// row to a `driver` account, and from that point the same record carries a shift
+/// state the server maintains and can be reached by the Driver App. It is the same
+/// row on purpose - a second `Driver` table would leave every delivery recorded
+/// before the account existed pointing at a person the new table had never heard of.
+model Courier {
+  id       String @id @default(uuid()) @db.Uuid
+  branchId String @map("branch_id") @db.Uuid
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  /// The account this courier signs in with, if they have one at all. Null is the
+  /// common case and means exactly what it always meant: reference data, no login.
+  /// Unique, so one account can never be two couriers.
+  userId String? @unique @map("user_id") @db.Uuid
+  user   User?   @relation("DriverAccount", fields: [userId], references: [id], onDelete: SetNull)
+
+  name        String      @db.VarChar(120)
+  phone       String      @db.VarChar(20)
+  /// "in_house", or an external provider name.
+  provider    String      @default("in_house") @db.VarChar(60)
+  vehicleType VehicleType @default(motorcycle) @map("vehicle_type")
+  plateNumber String?     @map("plate_number") @db.VarChar(20)
+
+  /// Meaningless without `userId`: a courier with no app has no shift to be on.
+  /// Defaults to `offline` so a freshly linked driver starts off duty rather than
+  /// silently joining the dispatch pool before they have opened the app.
+  availability          DriverAvailability @default(offline)
+  availabilityChangedAt DateTime?          @map("availability_changed_at") @db.Timestamptz(3)
+
+  /// Last heartbeat or authenticated driver action. Evidence for dispatch, never a
+  /// verdict: nothing in the API reads this to change `availability`. A phone in a
+  /// tunnel is not a driver who has gone home.
+  lastActiveAt DateTime? @map("last_active_at") @db.Timestamptz(3)
+
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  deliveries Delivery[]
+  locations  DeliveryLocation[]
+
+  @@unique([branchId, phone])
+  @@index([branchId, isActive])
+  /// The dispatch query: who at this branch can take the next order.
+  @@index([branchId, availability])
+  @@map("couriers")
+}
+
+/// The delivery leg of an order. Timestamps are written by employee actions.
+model Delivery {
+  id      String @id @default(uuid()) @db.Uuid
+  orderId String @unique @map("order_id") @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  courierId String?  @map("courier_id") @db.Uuid
+  courier   Courier? @relation(fields: [courierId], references: [id], onDelete: SetNull)
+
+  requestedAt   DateTime  @default(now()) @map("requested_at") @db.Timestamptz(3)
+  assignedAt    DateTime? @map("assigned_at") @db.Timestamptz(3)
+  /// When the driver agreed to carry it. Null for an external courier, who has
+  /// no app to agree with and is dispatched by an employee saying so.
+  acceptedAt    DateTime? @map("accepted_at") @db.Timestamptz(3)
+  /// When the driver reached the branch counter. The other end of the store's
+  /// own handover time: picked_up_at minus this is how long the branch kept a
+  /// rider waiting, and it is the only figure that separates a slow kitchen from
+  /// a slow road.
+  atStoreAt     DateTime? @map("at_store_at") @db.Timestamptz(3)
+  pickedUpAt    DateTime? @map("picked_up_at") @db.Timestamptz(3)
+  dispatchedAt  DateTime? @map("dispatched_at") @db.Timestamptz(3)
+  /// Driver at the customer's door, before the handover.
+  arrivedAt     DateTime? @map("arrived_at") @db.Timestamptz(3)
+  deliveredAt   DateTime? @map("delivered_at") @db.Timestamptz(3)
+  failedAt      DateTime? @map("failed_at") @db.Timestamptz(3)
+  failureReason String?   @map("failure_reason") @db.VarChar(300)
+
+  /// How many drivers have handed this order back, and why the last one did.
+  ///
+  /// A counter rather than a log because the log already exists: every decline
+  /// writes an OrderStatusEvent naming the driver and the reason. This is here
+  /// so the dispatch queue can sort by it without joining, since an order three
+  /// drivers have refused is usually an order with something wrong with it.
+  declineCount      Int     @default(0) @map("decline_count")
+  lastDeclineReason String? @map("last_decline_reason") @db.VarChar(300)
+
+  /// Proof of delivery captured by the employee or courier hand-off.
+  proofImageUrl String? @map("proof_image_url") @db.VarChar(500)
+  recipientNote String? @map("recipient_note") @db.VarChar(300)
+
+  /// Cash collected for a COD order, in halalas.
+  codCollectedAmount Int? @map("cod_collected_amount")
+
+  /// Where the driver last said they were, on this delivery.
+  ///
+  /// Denormalised onto the leg rather than read off the tail of the trail, because
+  /// the question "where is my order" is asked by a customer's open map every few
+  /// seconds and must not become a sort over a growing table. The trail in
+  /// `DeliveryLocation` is the record; these five columns are the answer.
+  ///
+  /// `lastLocationAt` is when the phone's GPS took the reading, never when the
+  /// request arrived, and it is the value the ingest compares against before it
+  /// writes. A fix older than what is already here is dropped: a phone flushing a
+  /// queue it built in a tunnel must not drag the driver backwards across the map.
+  ///
+  /// All five are cleared together whenever the courier is released - delivered,
+  /// failed, cancelled or reassigned - so a finished delivery holds no position and
+  /// the next driver's map starts blank rather than at the last one's last street.
+  lastLatitude   Float?    @map("last_latitude")
+  lastLongitude  Float?    @map("last_longitude")
+  /// Degrees clockwise from true north. Null when the device was not moving.
+  lastHeading    Float?    @map("last_heading")
+  /// Metres per second, as the platform reported it. Null when unknown.
+  lastSpeed      Float?    @map("last_speed")
+  lastLocationAt DateTime? @map("last_location_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  locations DeliveryLocation[]
+
+  @@index([courierId])
+  @@map("deliveries")
+}
+
+/// The breadcrumb trail of one delivery.
+///
+/// Append-only and bounded. It exists for the argument that happens days later -
+/// a customer who says the order never reached their street and a branch manager
+/// who has to answer them - and for nothing else. A scheduled sweep deletes rows
+/// past the retention window in `LOCATION_HISTORY_RETENTION_DAYS`, because after
+/// that this stops being a delivery record and becomes a log of where a named
+/// employee was at a given minute, which the business has no reason to keep.
+///
+/// `courierId` is stored on the row rather than inferred from the delivery. A
+/// reassigned order keeps one `Delivery` and changes hands, and a trail that
+/// could not say which of the two riders reported a point would be worthless for
+/// the one question it is kept to answer.
+model DeliveryLocation {
+  id         String   @id @default(uuid()) @db.Uuid
+  deliveryId String   @map("delivery_id") @db.Uuid
+  delivery   Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  courierId String  @map("courier_id") @db.Uuid
+  courier   Courier @relation(fields: [courierId], references: [id], onDelete: Cascade)
+
+  latitude  Float
+  longitude Float
+  /// Radius of 68% confidence in metres, as the platform reported it.
+  accuracy  Float?
+  speed     Float?
+  heading   Float?
+
+  /// When the GPS chip took the reading. The ordering key for the whole feature.
+  recordedAt DateTime @map("recorded_at") @db.Timestamptz(3)
+  /// When it reached the server. Minus `recordedAt`, this is how long the phone
+  /// spent offline holding it, which is the only way to tell a dead spot from a
+  /// dead app after the fact.
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  /// One reading per instant per delivery. This is what makes a retried upload
+  /// write the same trail rather than a doubled one, so the client may resend a
+  /// batch it is unsure of without checking first.
+  @@unique([deliveryId, recordedAt])
+  /// The trail for one delivery, newest first.
+  @@index([deliveryId, recordedAt(sort: Desc)])
+  /// The retention sweep, which scans by age across every delivery.
+  @@index([recordedAt])
+  @@map("delivery_locations")
+}
+
+/// ---------------------------------------------------------------- promotions
+
+model Coupon {
+  id   String @id @default(uuid()) @db.Uuid
+  code String @unique @db.VarChar(32)
+
+  discountType      DiscountType @map("discount_type")
+  /// Basis points when percentage (1500 = 15%), halalas when fixed.
+  discountValue     Int          @map("discount_value")
+  /// Halalas. Caps a percentage discount.
+  maxDiscountAmount Int?         @map("max_discount_amount")
+  minOrderAmount    Int          @default(0) @map("min_order_amount")
+
+  startsAt DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt   DateTime @map("ends_at") @db.Timestamptz(3)
+
+  usageLimit   Int? @map("usage_limit")
+  currentUsage Int  @default(0) @map("current_usage")
+  perUserLimit Int  @default(1) @map("per_user_limit")
+
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  branches    CouponBranch[]
+  redemptions CouponRedemption[]
+  orders      Order[]
+
+  @@index([isActive, startsAt, endsAt])
+  @@map("coupons")
+}
+
+/// Empty set of rows for a coupon means "valid at every branch".
+model CouponBranch {
+  couponId String @map("coupon_id") @db.Uuid
+  branchId String @map("branch_id") @db.Uuid
+  coupon   Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([couponId, branchId])
+  @@map("coupon_branches")
+}
+
+model CouponRedemption {
+  id       String @id @default(uuid()) @db.Uuid
+  couponId String @map("coupon_id") @db.Uuid
+  userId   String @map("user_id") @db.Uuid
+  orderId  String @map("order_id") @db.Uuid
+  coupon   Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order    Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  /// Halalas actually discounted, after clamping.
+  discountAmount Int      @map("discount_amount")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([couponId, orderId])
+  @@index([couponId, userId])
+  @@map("coupon_redemptions")
+}
+
+/// ---------------------------------------------------------------- payments
+
+/// A payment attempt. The provider webhook is the only writer of a terminal status.
+model Payment {
+  id      String @id @default(uuid()) @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  method PaymentMethod
+  status PaymentStatus @default(pending)
+
+  /// Halalas.
+  amount   Int
+  currency String @default("SAR") @db.VarChar(3)
+
+  provider          String  @db.VarChar(40)
+  /// Provider-side identifier. Unique so a replayed webhook cannot create a duplicate.
+  providerPaymentId String? @unique @map("provider_payment_id") @db.VarChar(120)
+  providerStatus    String? @map("provider_status") @db.VarChar(60)
+  failureCode       String? @map("failure_code") @db.VarChar(80)
+  failureMessage    String? @map("failure_message") @db.VarChar(300)
+
+  /// Raw provider payload, retained for dispute resolution.
+  rawPayload Json? @map("raw_payload")
+
+  authorizedAt DateTime? @map("authorized_at") @db.Timestamptz(3)
+  paidAt       DateTime? @map("paid_at") @db.Timestamptz(3)
+  failedAt     DateTime? @map("failed_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  refunds       Refund[]
+  webhookEvents PaymentWebhookEvent[]
+
+  @@index([orderId, status])
+  @@map("payments")
+}
+
+/// Deduplicates provider webhooks. A repeated delivery is recognised and ignored.
+model PaymentWebhookEvent {
+  id String @id @default(uuid()) @db.Uuid
+
+  provider        String @db.VarChar(40)
+  /// Provider event id. The unique constraint is what makes replay safe.
+  providerEventId String @map("provider_event_id") @db.VarChar(160)
+  eventType       String @map("event_type") @db.VarChar(80)
+
+  paymentId String?  @map("payment_id") @db.Uuid
+  payment   Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  signatureValid  Boolean   @map("signature_valid")
+  processedAt     DateTime? @map("processed_at") @db.Timestamptz(3)
+  processingError String?   @map("processing_error") @db.VarChar(500)
+  payload         Json
+
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  @@unique([provider, providerEventId])
+  @@index([paymentId])
+  @@map("payment_webhook_events")
+}
+
+model Refund {
+  id        String   @id @default(uuid()) @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  paymentId String?  @map("payment_id") @db.Uuid
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payment   Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  /// Halalas. The sum of refunds may never exceed the paid amount.
+  amount Int
+  reason String        @db.VarChar(300)
+  status PaymentStatus @default(pending)
+
+  provider         String? @db.VarChar(40)
+  providerRefundId String? @unique @map("provider_refund_id") @db.VarChar(120)
+
+  requestedById String? @map("requested_by_id") @db.Uuid
+  requestedBy   User?   @relation("RefundRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([orderId])
+  @@map("refunds")
+}
+
+/// ---------------------------------------------------------------- platform
+
+/// Guarantees at-most-once processing of unsafe POSTs (checkout, payment intent).
+model IdempotencyKey {
+  id String @id @default(uuid()) @db.Uuid
+
+  key    String @db.VarChar(128)
+  userId String @map("user_id") @db.Uuid
+
+  endpoint    String @db.VarChar(160)
+  /// SHA-256 of the request body. A different body under the same key is a conflict.
+  requestHash String @map("request_hash") @db.VarChar(64)
+
+  state          IdempotencyState @default(in_progress)
+  responseStatus Int?             @map("response_status")
+  responseBody   Json?            @map("response_body")
+
+  lockedAt  DateTime @default(now()) @map("locked_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([userId, key, endpoint])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+/// Runtime configuration. Nothing that belongs here is hardcoded in the app:
+/// VAT rate, currency, support contacts, feature toggles.
+model Setting {
+  key         String   @id @db.VarChar(80)
+  value       Json
+  description String?  @db.VarChar(300)
+  /// Safe to expose to unauthenticated clients (e.g. the VAT rate).
+  isPublic    Boolean  @default(false) @map("is_public")
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("settings")
+}
+
+/// Immutable trail of every privileged mutation.
+model AuditLog {
+  id      String  @id @default(uuid()) @db.Uuid
+  actorId String? @map("actor_id") @db.Uuid
+  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  actorRole  ActorRole @map("actor_role")
+  action     String    @db.VarChar(80)
+  entityType String    @map("entity_type") @db.VarChar(60)
+  entityId   String?   @map("entity_id") @db.VarChar(64)
+
+  /// Field-level before/after. Secrets are redacted before writing.
+  changes Json?
+
+  ipAddress String?  @map("ip_address") @db.VarChar(64)
+  userAgent String?  @map("user_agent") @db.VarChar(300)
+  requestId String?  @map("request_id") @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id     String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type    String  @db.VarChar(60)
+  titleAr String  @map("title_ar") @db.VarChar(160)
+  titleEn String? @map("title_en") @db.VarChar(160)
+  bodyAr  String  @map("body_ar") @db.VarChar(500)
+  bodyEn  String? @map("body_en") @db.VarChar(500)
+
+  /// Deep-link target, e.g. { "screen": "order", "orderId": "..." }.
+  data Json?
+
+  /// What makes sending the same notification twice harmless.
+  ///
+  /// The unique index is the enforcement, not the application code: two API
+  /// instances handling a retried assignment concurrently both attempt the
+  /// insert, and exactly one wins. The loser reads its own P2002 as "already
+  /// notified" and sends no push. Nullable because most notification types have
+  /// no natural key and are perfectly happy to repeat.
+  dedupeKey String? @unique @map("dedupe_key") @db.VarChar(200)
+
+  readAt    DateTime? @map("read_at") @db.Timestamptz(3)
+  sentAt    DateTime? @map("sent_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+/// Per-device push tokens. A device row is removed when the provider reports it stale.
+model DeviceToken {
+  id       String @id @default(uuid()) @db.Uuid
+  userId   String @map("user_id") @db.Uuid
+  token    String @unique @db.VarChar(500)
+  platform String @db.VarChar(20)
+  locale   Locale @default(ar)
+
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("device_tokens")
+}

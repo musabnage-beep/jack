@@ -1,0 +1,32 @@
+# The analyzer is the only type gate this app has - there is no `tsc` here - so
+# it is turned up rather than left at defaults. `flutter analyze` must be silent
+# before a change is believed.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+  errors:
+    # An unawaited future in a payment or checkout path is a lost error, not a
+    # style preference.
+    unawaited_futures: error
+  exclude:
+    - build/**
+
+linter:
+  rules:
+    - always_declare_return_types
+    - avoid_dynamic_calls
+    - cancel_subscriptions
+    - close_sinks
+    - directives_ordering
+    - prefer_final_locals
+    - prefer_single_quotes
+    - require_trailing_commas
+    - sort_child_properties_last
+    - throw_in_finally
+    - unawaited_futures
+    - unnecessary_parenthesis
+    - use_super_parameters

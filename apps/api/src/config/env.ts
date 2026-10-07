@@ -1,0 +1,194 @@
+/**
+ * Environment contract.
+ *
+ * The process refuses to boot with an invalid environment. A misconfigured
+ * secret or a missing database URL must fail loudly at startup, never as a
+ * confusing 500 in the middle of a customer checkout.
+ */
+
+import { z } from 'zod';
+
+const nonEmpty = z.string().trim().min(1);
+
+/** Absent and blank mean the same thing: not configured. */
+const optionalString = z
+  .string()
+  .trim()
+  .optional()
+  .transform((value) => (value !== undefined && value.length > 0 ? value : undefined));
+
+/** Comma-separated list -> trimmed, de-duplicated array. */
+const csv = z
+  .string()
+  .default('')
+  .transform((value) =>
+    Array.from(
+      new Set(
+        value
+          .split(',')
+          .map((entry) => entry.trim())
+          .filter((entry) => entry.length > 0),
+      ),
+    ),
+  );
+
+/** Env vars arrive as strings; coerce then assert they are whole positive numbers. */
+const positiveInt = (fallback: number) => z.coerce.number().int().positive().default(fallback);
+
+export const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    API_PORT: positiveInt(4000),
+    CORS_ORIGINS: csv,
+
+    DATABASE_URL: nonEmpty,
+    /**
+     * Optional. Sessions, OTPs and idempotency keys all live in Postgres, so a
+     * single instance is fully correct without Redis. Redis is what makes the
+     * API horizontally scalable - shared rate-limit counters and the WebSocket
+     * adapter - so production must set it.
+     */
+    REDIS_URL: z
+      .string()
+      .trim()
+      .optional()
+      .transform((value) => (value && value.length > 0 ? value : undefined)),
+
+    // 32 characters is the minimum that makes a HS256 secret worth having.
+    JWT_ACCESS_SECRET: nonEmpty.min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
+    JWT_REFRESH_SECRET: nonEmpty.min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
+    JWT_ACCESS_TTL: nonEmpty.default('15m'),
+    JWT_REFRESH_TTL: nonEmpty.default('30d'),
+
+    OTP_TTL_SECONDS: positiveInt(300),
+    OTP_MAX_ATTEMPTS: positiveInt(5),
+    OTP_TRANSPORT: z.enum(['dev', 'twilio']).default('dev'),
+
+    PAYMENT_PROVIDER: z.enum(['mock', 'moyasar']).default('mock'),
+    MOYASAR_API_URL: nonEmpty.default('https://api.moyasar.com/v1'),
+    MOYASAR_SECRET_KEY: optionalString,
+    /** Safe to hand to a client: it can tokenise a card but never charge one. */
+    MOYASAR_PUBLISHABLE_KEY: optionalString,
+    /**
+     * Shared secret every webhook signature is checked against. Without it,
+     * anyone who learned an order id could announce that it had been paid.
+     */
+    MOYASAR_WEBHOOK_SECRET: optionalString,
+
+    /**
+     * `log` prints the payload instead of sending it, which is what a developer
+     * without a Firebase project needs and what every test runs under. `fcm`
+     * talks to Firebase Cloud Messaging HTTP v1 and needs the three service
+     * account fields below.
+     */
+    PUSH_TRANSPORT: z.enum(['log', 'fcm']).default('log'),
+    FCM_PROJECT_ID: optionalString,
+    FCM_CLIENT_EMAIL: optionalString,
+    /**
+     * The service account's PEM private key. Env vars cannot hold real newlines,
+     * so the literal two-character sequence `\n` is accepted and expanded here -
+     * the form Google's own JSON key file uses when it is flattened into an env.
+     */
+    FCM_PRIVATE_KEY: optionalString.transform((value) => value?.replace(/\\n/g, '\n')),
+
+    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+
+    RATE_LIMIT_TTL_SECONDS: positiveInt(60),
+    RATE_LIMIT_LIMIT: positiveInt(120),
+  })
+  .superRefine((env, ctx) => {
+    // Checked in every environment, not just production: a half-configured FCM
+    // transport would boot happily and then fail silently on the first
+    // assignment, which is the one failure mode a dispatcher cannot see.
+    if (env.PUSH_TRANSPORT === 'fcm') {
+      for (const key of ['FCM_PROJECT_ID', 'FCM_CLIENT_EMAIL', 'FCM_PRIVATE_KEY'] as const) {
+        if (env[key] === undefined) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [key],
+            message: `${key} is required when PUSH_TRANSPORT=fcm`,
+          });
+        }
+      }
+    }
+
+    if (env.NODE_ENV !== 'production') return;
+
+    if (env.PUSH_TRANSPORT === 'log') {
+      // It writes the notification to stdout. A driver with an order waiting
+      // would never hear about it.
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['PUSH_TRANSPORT'],
+        message: 'PUSH_TRANSPORT=log never reaches a device and is unusable in production',
+      });
+    }
+
+    if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['JWT_REFRESH_SECRET'],
+        message: 'Access and refresh secrets must differ in production',
+      });
+    }
+    if (env.CORS_ORIGINS.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['CORS_ORIGINS'],
+        message: 'CORS_ORIGINS must be set in production',
+      });
+    }
+    if (env.OTP_TRANSPORT === 'dev') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['OTP_TRANSPORT'],
+        message: 'OTP_TRANSPORT=dev prints codes to the log and is unusable in production',
+      });
+    }
+    if (env.REDIS_URL === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['REDIS_URL'],
+        message: 'REDIS_URL is required in production so instances share state',
+      });
+    }
+    if (env.PAYMENT_PROVIDER === 'mock') {
+      // The mock provider settles a payment because it was asked to. In
+      // production that is a machine that gives away groceries.
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['PAYMENT_PROVIDER'],
+        message: 'PAYMENT_PROVIDER=mock approves every payment and is unusable in production',
+      });
+    }
+    if (env.PAYMENT_PROVIDER === 'moyasar' && env.MOYASAR_SECRET_KEY === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['MOYASAR_SECRET_KEY'],
+        message: 'MOYASAR_SECRET_KEY is required when PAYMENT_PROVIDER=moyasar',
+      });
+    }
+    if (env.MOYASAR_WEBHOOK_SECRET === undefined) {
+      // An unsigned webhook endpoint is an open invitation to mark orders paid.
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['MOYASAR_WEBHOOK_SECRET'],
+        message: 'MOYASAR_WEBHOOK_SECRET is required in production to verify webhook signatures',
+      });
+    }
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+export function validateEnv(raw: Record<string, unknown>): Env {
+  const result = envSchema.safeParse(raw);
+
+  if (!result.success) {
+    const lines = result.error.issues.map(
+      (issue) => `  - ${issue.path.join('.') || '(root)'}: ${issue.message}`,
+    );
+    throw new Error(`Invalid environment configuration:\n${lines.join('\n')}`);
+  }
+
+  return result.data;
+}

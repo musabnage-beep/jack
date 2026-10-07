@@ -1,0 +1,54 @@
+{
+  "name": "jack-market",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Jack Market - multi-branch delivery platform (customer app, employee dashboard, admin dashboard)",
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:e2e": "turbo run test:e2e",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,cjs,json,md,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs,json,md,yml,yaml}\"",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "customer:format": "cd apps/customer && dart format lib test",
+    "customer:analyze": "cd apps/customer && flutter analyze --fatal-infos --fatal-warnings",
+    "customer:test": "cd apps/customer && flutter test",
+    "verify:customer": "cd apps/customer && dart format --output=none --set-exit-if-changed lib test && flutter analyze --fatal-infos --fatal-warnings && flutter test",
+    "driver:format": "cd apps/driver && dart format lib test",
+    "driver:analyze": "cd apps/driver && flutter analyze --fatal-infos --fatal-warnings",
+    "driver:test": "cd apps/driver && flutter test",
+    "verify:driver": "cd apps/driver && dart format --output=none --set-exit-if-changed lib test && flutter analyze --fatal-infos --fatal-warnings && flutter test",
+    "db:migrate": "pnpm --filter @jack/api db:migrate",
+    "db:seed": "pnpm --filter @jack/api db:seed",
+    "db:studio": "pnpm --filter @jack/api db:studio",
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml down"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "prettier": "^3.4.2",
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "@prisma/client",
+      "@prisma/engines",
+      "prisma",
+      "argon2",
+      "@parcel/watcher",
+      "sharp",
+      "@embedded-postgres/windows-x64",
+      "@embedded-postgres/linux-x64",
+      "@embedded-postgres/darwin-arm64"
+    ]
+  }
+}

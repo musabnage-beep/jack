@@ -1,0 +1,84 @@
+/// Dates, always shown in the store's time.
+///
+/// Every timestamp from the API is UTC. The store runs on Asia/Riyadh, which is
+/// UTC+3 with no daylight saving - so the conversion is a fixed offset and needs
+/// no timezone database.
+///
+/// The locale is `ar`, never `ar_SA`. ICU resolves `ar_SA` to the Umm al-Qura
+/// calendar, which would print an order's date as a Hijri one - correct, and not
+/// what a delivery window is being compared against.
+library;
+
+import 'package:intl/intl.dart';
+
+const Duration riyadhOffset = Duration(hours: 3);
+
+DateTime toRiyadh(DateTime instant) => instant.toUtc().add(riyadhOffset);
+
+/// "١٤ مارس، ٣:٤٥ م"
+String formatDateTime(DateTime instant) =>
+    DateFormat('d MMMM، h:mm a', 'ar').format(toRiyadh(instant));
+
+/// "١٤ مارس ٢٠٢٦"
+String formatDate(DateTime instant) =>
+    DateFormat('d MMMM y', 'ar').format(toRiyadh(instant));
+
+/// "٣:٤٥ م"
+String formatTime(DateTime instant) =>
+    DateFormat('h:mm a', 'ar').format(toRiyadh(instant));
+
+/// A countdown for the OTP resend button: "٠٠:٤٥".
+String formatCountdown(Duration remaining) {
+  final int seconds = remaining.isNegative ? 0 : remaining.inSeconds;
+  final String minutes = '${seconds ~/ 60}'.padLeft(2, '0');
+  final String rest = '${seconds % 60}'.padLeft(2, '0');
+  return '$minutes:$rest';
+}
+
+/// "منذ ٥ دقائق" - relative, because the useful fact on a delivery screen is how
+/// long the order has been waiting, not the wall-clock time it was assigned.
+String formatRelative(DateTime instant) {
+  final Duration ago = DateTime.now().toUtc().difference(instant.toUtc());
+
+  if (ago.inSeconds < 60) return 'الآن';
+
+  final String amount = switch (ago) {
+    _ when ago.inMinutes < 60 => _arabicPlural(ago.inMinutes, _minutes),
+    _ when ago.inHours < 24 => _arabicPlural(ago.inHours, _hours),
+    _ when ago.inDays < 7 => _arabicPlural(ago.inDays, _days),
+    // Past a week, "قبل ٩ أيام" is harder to place than the date itself.
+    _ => '',
+  };
+  return amount.isEmpty ? formatDate(instant) : 'قبل $amount';
+}
+
+/// How long a shift has been running: "٤ ساعات و ١٢ دقيقة".
+String formatElapsed(DateTime since) {
+  final Duration elapsed = DateTime.now().toUtc().difference(since.toUtc());
+  if (elapsed.isNegative || elapsed.inMinutes < 1) return 'الآن';
+
+  final int hours = elapsed.inHours;
+  final int minutes = elapsed.inMinutes % 60;
+  if (hours == 0) return _arabicPlural(minutes, _minutes);
+  if (minutes == 0) return _arabicPlural(hours, _hours);
+  return '${_arabicPlural(hours, _hours)} و ${_arabicPlural(minutes, _minutes)}';
+}
+
+/// Arabic has singular, dual and two plural forms, and getting this wrong reads
+/// as broken rather than as merely informal: "قبل 2 دقائق" is not something a
+/// person would write.
+const List<String> _minutes = <String>['دقيقة', 'دقيقتين', 'دقائق', 'دقيقة'];
+const List<String> _hours = <String>['ساعة', 'ساعتين', 'ساعات', 'ساعة'];
+const List<String> _days = <String>['يوم', 'يومين', 'أيام', 'يوماً'];
+
+String _arabicPlural(int count, List<String> forms) {
+  if (count == 1) return forms[0];
+  if (count == 2) return forms[1];
+  // 3-10 take the broken plural; 11 and above take the accusative singular.
+  if (count <= 10) return '${_digits(count)} ${forms[2]}';
+  return '${_digits(count)} ${forms[3]}';
+}
+
+final NumberFormat _arabicDigits = NumberFormat.decimalPattern('ar');
+
+String _digits(int value) => _arabicDigits.format(value);

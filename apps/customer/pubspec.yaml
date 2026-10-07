@@ -1,0 +1,68 @@
+name: jack_customer
+description: Jack Market - customer app.
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+
+  # The API client. `http` is deliberate: this app speaks to exactly one
+  # service over plain JSON, and an interceptor stack would be scaffolding
+  # around a single `send` method that already needs custom retry logic for
+  # token rotation.
+  http: ^1.2.2
+
+  # The refresh token is a long-lived credential and belongs in the Keychain /
+  # EncryptedSharedPreferences, not beside the branch id in plain preferences.
+  flutter_secure_storage: ^9.2.2
+
+  # Non-secret, survives-a-restart choices: selected branch, locale.
+  shared_preferences: ^2.3.3
+
+  provider: ^6.1.2
+  go_router: ^14.6.2
+  intl: ^0.20.2
+
+  # Where the customer physically is, to pick the nearest branch and to
+  # pre-fill a new address.
+  geolocator: ^13.0.2
+
+  # 3-D Secure hands the customer to the bank in a real browser, and the
+  # support number has to be diallable.
+  url_launcher: ^6.3.1
+
+  # A driver's position, pushed. This sits beside `http` rather than replacing
+  # it: everything else this app asks for is a question with an answer, and a
+  # socket would be a connection held open for nothing. A moving van is the one
+  # thing the customer wants to see change without asking, and polling it at the
+  # rate that would feel live - every few seconds, for a twenty-minute ride - is
+  # hundreds of requests and a warm phone.
+  socket_io_client: ^3.1.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+# path_provider_foundation 2.6.0 reimplemented its Darwin bridge on top of
+# `objective_c`, which ships a native-assets build hook. Compiling that hook
+# invokes the Dart SDK by an unquoted path, so it fails on any machine whose
+# Flutter SDK lives under a directory containing a space - which is where this
+# one lives - and takes `flutter test` down with it before a single test runs.
+# 2.4.1 is the last release with the hand-written plugin and is behaviourally
+# identical for the temp/documents directories path_provider is used for here.
+# Remove once the SDK is relocated to a space-free path.
+dependency_overrides:
+  path_provider_foundation: 2.4.1
+
+flutter:
+  uses-material-design: true

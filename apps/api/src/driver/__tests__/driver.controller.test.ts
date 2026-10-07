@@ -1,0 +1,162 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DriverOrderActionInput, OrderDto } from '@jack/contracts';
+
+import { AppException } from '../../common/errors/app.exception';
+import { DriverController } from '../driver.controller';
+import type { DriverService } from '../driver.service';
+import type { IdempotencyService } from '../../common/idempotency/idempotency.service';
+import type { OrdersService } from '../../orders/orders.service';
+import type { RequestDriver, RequestUser } from '../../auth/auth.types';
+
+const ORDER_ID = '11111111-1111-4111-8111-111111111111';
+
+const user = { id: 'user-1', role: 'driver' } as RequestUser;
+const driver = { id: 'courier-1', branchId: 'branch-1' } as RequestDriver;
+
+const pickedUp = { id: ORDER_ID, status: 'picked_up' } as OrderDto;
+const replayed = { id: ORDER_ID, status: 'out_for_delivery' } as OrderDto;
+
+const body: DriverOrderActionInput = { action: 'mark_picked_up' };
+
+function build() {
+  const orders = { actAsDriver: vi.fn().mockResolvedValue(pickedUp) };
+  const idempotency = {
+    claim: vi.fn(),
+    complete: vi.fn().mockResolvedValue(undefined),
+    release: vi.fn().mockResolvedValue(undefined),
+  };
+
+  const controller = new DriverController(
+    {} as DriverService,
+    orders as unknown as OrdersService,
+    idempotency as unknown as IdempotencyService,
+  );
+
+  return { controller, orders, idempotency };
+}
+
+/**
+ * The brief asks for protection against a double tap, a retry, a timeout and a
+ * repeated request. Those are four names for two different situations, and the
+ * endpoint answers them with two different mechanisms.
+ *
+ * The first is a repeat of something that already *finished*, and it is caught
+ * by the order's own status inside `actAsDriver` - no client cooperation
+ * required, which matters because the app on an old build sends no key at all.
+ * These tests cover the second: a repeat that arrives while the first attempt
+ * is still in flight, where status cannot help because nothing has committed.
+ */
+describe('reporting a delivery step twice', () => {
+  let harness: ReturnType<typeof build>;
+
+  beforeEach(() => {
+    harness = build();
+  });
+
+  it('works with no key at all, because the key is not the safety net', async () => {
+    // A driver whose build predates idempotency headers must still be able to
+    // report a delivery. Demanding a key would strand them.
+    const result = await harness.controller.act(user, driver, ORDER_ID, body);
+
+    expect(result).toBe(pickedUp);
+    expect(harness.idempotency.claim).not.toHaveBeenCalled();
+  });
+
+  it.each(['', '   '])('treats a blank key as no key rather than as one', async (key) => {
+    await harness.controller.act(user, driver, ORDER_ID, body, key);
+
+    expect(harness.idempotency.claim).not.toHaveBeenCalled();
+    expect(harness.orders.actAsDriver).toHaveBeenCalledOnce();
+  });
+
+  it('does the work once and stores the answer against the key', async () => {
+    harness.idempotency.claim.mockResolvedValue({ replayed: false, claimId: 'claim-1' });
+
+    const result = await harness.controller.act(user, driver, ORDER_ID, body, 'tap-1');
+
+    expect(result).toBe(pickedUp);
+    expect(harness.orders.actAsDriver).toHaveBeenCalledWith(driver, user.id, ORDER_ID, body);
+    expect(harness.idempotency.complete).toHaveBeenCalledWith(
+      'claim-1',
+      expect.any(Number),
+      pickedUp,
+    );
+  });
+
+  it('returns the stored answer on a replay without touching the order', async () => {
+    harness.idempotency.claim.mockResolvedValue({
+      replayed: true,
+      status: 201,
+      body: replayed,
+    });
+
+    const result = await harness.controller.act(user, driver, ORDER_ID, body, 'tap-1');
+
+    expect(result).toBe(replayed);
+    expect(harness.orders.actAsDriver).not.toHaveBeenCalled();
+  });
+
+  it('scopes the key to the one order, so two orders never share a claim', async () => {
+    // A driver app that reuses a key across the two orders in its queue would
+    // otherwise get the first order's answer for the second one.
+    harness.idempotency.claim.mockResolvedValue({ replayed: false, claimId: 'claim-1' });
+
+    await harness.controller.act(user, driver, ORDER_ID, body, 'tap-1');
+
+    expect(harness.idempotency.claim).toHaveBeenCalledWith({
+      key: 'tap-1',
+      userId: user.id,
+      endpoint: `POST /driver/orders/${ORDER_ID}/actions`,
+      body,
+    });
+  });
+
+  it('releases the key when the step is refused', async () => {
+    // The branch cancelled the order mid-tap. The driver now needs to report
+    // what actually happened, on the same key their app generated for this tap.
+    const refusal = AppException.conflict('ILLEGAL_STATUS_TRANSITION', 'nope');
+    harness.idempotency.claim.mockResolvedValue({ replayed: false, claimId: 'claim-1' });
+    harness.orders.actAsDriver.mockRejectedValue(refusal);
+
+    await expect(harness.controller.act(user, driver, ORDER_ID, body, 'tap-1')).rejects.toBe(
+      refusal,
+    );
+
+    expect(harness.idempotency.release).toHaveBeenCalledWith('claim-1');
+    expect(harness.idempotency.complete).not.toHaveBeenCalled();
+  });
+
+  it('never reports success for a step the server refused', async () => {
+    // The brief's offline rule, at the one layer that could break it: the error
+    // propagates, so no code path returns an order the transition did not
+    // produce.
+    harness.orders.actAsDriver.mockRejectedValue(AppException.notFound('Order'));
+
+    await expect(harness.controller.act(user, driver, ORDER_ID, body)).rejects.toThrow();
+  });
+});
+
+/**
+ * Which driver is acting is taken from the session on every route here. These
+ * assert the shape rather than the guard - the guard has its own tests - but
+ * the shape is what makes the guard the only answer.
+ */
+describe('the routes', () => {
+  it('passes the session driver, never anything from the request', async () => {
+    const { controller, orders } = build();
+
+    await controller.act(user, driver, ORDER_ID, body);
+
+    const [passedDriver] = orders.actAsDriver.mock.calls[0]!;
+    expect(passedDriver).toBe(driver);
+  });
+
+  it('separates the actor from the owner, because they are different facts', async () => {
+    // `user.id` is who the audit trail names; `driver` is whose order it is.
+    const { controller, orders } = build();
+
+    await controller.act(user, driver, ORDER_ID, body);
+
+    expect(orders.actAsDriver).toHaveBeenCalledWith(driver, 'user-1', ORDER_ID, body);
+  });
+});
