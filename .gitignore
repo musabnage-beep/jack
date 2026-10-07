@@ -26,16 +26,14 @@ playwright-report/
 test-results/
 
 # flutter
-apps/mobile/.dart_tool/
-apps/mobile/.flutter-plugins
-apps/mobile/.flutter-plugins-dependencies
-apps/mobile/build/
-apps/mobile/ios/Pods/
-apps/mobile/ios/.symlinks/
-apps/mobile/android/.gradle/
-apps/mobile/android/local.properties
-apps/mobile/**/*.g.dart
-apps/mobile/**/*.freezed.dart
+# Nothing here on purpose. These rules used to name an apps/mobile/ that does
+# not exist - the Flutter apps are apps/customer and apps/driver - so they were
+# ignoring nothing. Repointing them would have duplicated rules that each app
+# already carries: flutter create writes a .gitignore per app and per platform
+# (android/, ios/), and those cover .dart_tool, build/, Pods/, .symlinks,
+# .gradle and local.properties for the directory they sit in. Keeping a second
+# copy up here would mean updating two places every time an app is added, and
+# the copy that was forgotten would be the one that leaked a build artifact.
 
 # local uploads
 uploads/
