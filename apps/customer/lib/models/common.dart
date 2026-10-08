@@ -46,6 +46,21 @@ class Coordinates {
     'latitude': latitude,
     'longitude': longitude,
   };
+
+  /// Compared by value, because the tracking map is a plain value object and
+  /// "did the pin move" has to be a question a test can ask without a map
+  /// surface in front of it.
+  @override
+  bool operator ==(Object other) =>
+      other is Coordinates &&
+      other.latitude == latitude &&
+      other.longitude == longitude;
+
+  @override
+  int get hashCode => Object.hash(latitude, longitude);
+
+  @override
+  String toString() => 'Coordinates($latitude, $longitude)';
 }
 
 /// The pagination envelope every list endpoint returns.

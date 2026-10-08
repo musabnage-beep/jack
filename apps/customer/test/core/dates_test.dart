@@ -68,6 +68,41 @@ void main() {
     });
   });
 
+  group('formatRemaining', () {
+    test('under a minute is a phrase, never a number of seconds', () {
+      // "الوصول بعد ٤٠ ثانية" invites a customer to stand at the door and
+      // count, against a provider's estimate that is minutes wide.
+      expect(formatRemaining(0), 'أقل من دقيقة');
+      expect(formatRemaining(59), 'أقل من دقيقة');
+    });
+
+    test('rounds to the nearest minute rather than truncating', () {
+      // 100 seconds is nearer two minutes than one. Flooring it would say
+      // "دقيقة" and be wrong by most of a minute.
+      expect(formatRemaining(60), 'دقيقة');
+      expect(formatRemaining(89), 'دقيقة');
+      expect(formatRemaining(100), 'دقيقتين');
+      expect(formatRemaining(120), 'دقيقتين');
+    });
+
+    test('uses the plural forms Arabic actually has', () {
+      expect(formatRemaining(300), contains('دقائق'));
+      expect(formatRemaining(1800), contains('دقيقة'));
+      expect(formatRemaining(1800), isNot(contains('دقائق')));
+    });
+
+    test('a whole hour drops the minutes rather than saying "و ٠"', () {
+      expect(formatRemaining(3600), 'ساعة');
+      expect(formatRemaining(7200), 'ساعتين');
+    });
+
+    test('an hour and a bit reads as both halves', () {
+      final String long = formatRemaining(3600 + 600);
+      expect(long, startsWith('ساعة'));
+      expect(long, contains('دقائق'));
+    });
+  });
+
   group('formatRelative', () {
     DateTime ago(Duration duration) =>
         DateTime.now().toUtc().subtract(duration);

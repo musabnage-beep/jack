@@ -1,0 +1,8 @@
+// Copy to `Maps.xcconfig` and fill in. That file is ignored by git: the key
+// ships inside the app bundle and can be extracted from one, so the protection
+// is a Cloud console restriction on bundle id, not secrecy.
+//
+// Leaving it unset is a supported configuration. The delivery map renders grey
+// and the driver's name, the arrival time, the distance and the age of the last
+// update all still read correctly beside it.
+MAPS_API_KEY =

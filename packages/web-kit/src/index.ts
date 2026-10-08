@@ -15,6 +15,7 @@ export { cn } from './ui/cn';
 export { Badge } from './ui/badge';
 export { Button } from './ui/button';
 export { Card, CardHeader } from './ui/card';
+export { DeliveryMap } from './ui/delivery-map';
 export { DriverTracking } from './ui/driver-tracking';
 export { SelectField, TextAreaField, TextField } from './ui/field';
 export { FilterTabs } from './ui/filter-tabs';
@@ -66,6 +67,15 @@ export { rethrowAsNotFound } from './lib/not-found';
 
 export { readTrackingFrame } from './lib/tracking-frame';
 export type { TrackingFrame } from './lib/tracking-frame';
+
+export {
+  distanceLabel,
+  etaLabel,
+  ETA_UNAVAILABLE_LABELS,
+  mapExtent,
+  trackingView,
+} from './lib/tracking-view';
+export type { EtaView, TrackingView } from './lib/tracking-view';
 
 export {
   decodeSession,

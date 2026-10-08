@@ -64,6 +64,28 @@ String formatElapsed(DateTime since) {
   return '${_arabicPlural(hours, _hours)} و ${_arabicPlural(minutes, _minutes)}';
 }
 
+/// A journey still to run: "١٠ دقائق", or "أقل من دقيقة".
+///
+/// Takes seconds rather than a [Duration] because that is what a route carries
+/// and what `remainingSeconds` returns, and converting on the way in would be one
+/// more place for a rounding difference to appear between the countdown and the
+/// arrival clock shown beside it.
+///
+/// Rounds to the nearest minute and never shows seconds. The figure underneath is
+/// a traffic estimate with an error bar of minutes; printing "٩:٤٧" would claim a
+/// precision the provider never offered.
+String formatRemaining(int seconds) {
+  if (seconds < 60) return 'أقل من دقيقة';
+
+  final int minutes = (seconds / 60).round();
+  if (minutes < 60) return _arabicPlural(minutes, _minutes);
+
+  final int hours = minutes ~/ 60;
+  final int rest = minutes % 60;
+  if (rest == 0) return _arabicPlural(hours, _hours);
+  return '${_arabicPlural(hours, _hours)} و ${_arabicPlural(rest, _minutes)}';
+}
+
 /// Arabic has singular, dual and two plural forms, and getting this wrong reads
 /// as broken rather than as merely informal: "قبل 2 دقائق" is not something a
 /// person would write.

@@ -1,4 +1,5 @@
 import '../core/api/api_client.dart';
+import '../models/delivery_route.dart';
 import '../models/json.dart';
 import '../models/location_fix.dart';
 
@@ -35,11 +36,11 @@ class LocationUploadResult {
       );
 }
 
-/// Handing fixes to the server.
+/// Handing fixes to the server, and asking it what the drive looks like.
 ///
-/// One method, and it takes no driver id. Which driver this is comes from the
-/// session, exactly as it does for every other driver endpoint, so "report
-/// someone else's position" is not a request this app is able to phrase.
+/// Neither method takes a driver id. Which driver this is comes from the session,
+/// exactly as it does for every other driver endpoint, so "report someone else's
+/// position" is not a request this app is able to phrase.
 ///
 /// There is no `Idempotency-Key` here on purpose. The server keys the trail on
 /// (delivery, instant) and skips duplicates, so re-sending a batch whose
@@ -66,4 +67,18 @@ class TrackingRepository {
       ),
     ),
   );
+
+  /// Where the order is going, and what the server priced the drive at.
+  ///
+  /// The same `GET /orders/:id/tracking` the customer and both dashboards read.
+  /// There is no driver-shaped variant of it: the audience check on the server
+  /// already admits the driver carrying the order, so one endpoint and one
+  /// definition of who may watch serve all four clients. A separate driver route
+  /// would be a second place for the answer to drift.
+  ///
+  /// This is a *read*, not the source of the driver's own position. The phone has
+  /// a fresher fix than the server's copy of it, and the map uses that; what only
+  /// the server knows is the validated destination and the provider's route.
+  Future<RouteOutcome> routeFor(String orderId) async =>
+      readRoute(asObject(await _api.get('/orders/$orderId/tracking')));
 }

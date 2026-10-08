@@ -5,6 +5,7 @@ import 'package:jack_driver/core/api/api_exception.dart';
 import 'package:jack_driver/core/tracking/location_queue.dart';
 import 'package:jack_driver/core/tracking/location_source.dart';
 import 'package:jack_driver/data/tracking_repository.dart';
+import 'package:jack_driver/models/delivery_route.dart';
 import 'package:jack_driver/models/location_fix.dart';
 import 'package:jack_driver/models/order.dart';
 import 'package:jack_driver/state/tracking_controller.dart';
@@ -121,6 +122,14 @@ class _Ingest implements TrackingRepository {
       trackingActive: trackingActive,
     );
   }
+
+  /// Never called. The controller uploads fixes; it does not read routes - the
+  /// order screen does, and it does so through its own repository. Throwing rather
+  /// than returning an empty answer is what would make that stop being true
+  /// visible, instead of a test quietly passing against a stub.
+  @override
+  Future<RouteOutcome> routeFor(String orderId) =>
+      throw StateError('the tracking controller does not read routes');
 }
 
 Order orderInStatus(String status, {String id = 'ord_1'}) =>

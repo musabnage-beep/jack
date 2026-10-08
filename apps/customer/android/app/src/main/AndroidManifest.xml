@@ -25,6 +25,19 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- The Maps SDK reads its key from here and nowhere else. The value comes
+             from `maps.apiKey` in android/local.properties by way of a manifest
+             placeholder in app/build.gradle.kts, so no key is committed.
+
+             An empty value is a working configuration rather than a broken one:
+             the delivery map renders grey, and the driver's name, the arrival
+             time, the distance and the age of the last update all still read
+             correctly beside it. The map is the one part of that card allowed to
+             fail. -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${mapsApiKey}" />
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

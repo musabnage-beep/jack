@@ -91,6 +91,30 @@ export const envSchema = z
      */
     FCM_PRIVATE_KEY: optionalString.transform((value) => value?.replace(/\\n/g, '\n')),
 
+    /**
+     * Who prices a driver's journey to the door.
+     *
+     * `none` is the honest default and not a degraded mode: with it, every route
+     * read returns `{ available: false, reason: 'not_configured' }`, every client
+     * hides its ETA, and nothing anywhere invents one. That is what a developer
+     * without a billing account should see, and it is what every test runs under.
+     *
+     * `google` talks to the Directions API. It is the only value that spends
+     * money, and the only one that needs the key below.
+     */
+    ROUTE_PROVIDER: z.enum(['none', 'google']).default('none'),
+    /**
+     * A **server** key, which must be restricted to the Directions API and to
+     * this API's egress addresses. It is never sent to a client: the handsets and
+     * the dashboards each carry their own key for drawing tiles, and those keys
+     * cannot call Directions. Splitting them is what stops a key lifted out of an
+     * APK from running up a Directions bill.
+     */
+    GOOGLE_MAPS_SERVER_KEY: optionalString,
+    GOOGLE_DIRECTIONS_URL: nonEmpty.default('https://maps.googleapis.com/maps/api/directions/json'),
+    /** How long to wait on Directions before giving up and reporting no ETA. */
+    ROUTE_TIMEOUT_MS: positiveInt(4_000),
+
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 
     RATE_LIMIT_TTL_SECONDS: positiveInt(60),
@@ -110,6 +134,17 @@ export const envSchema = z
           });
         }
       }
+    }
+
+    // Same reasoning as FCM above: a route provider named but not keyed would
+    // boot, then report `provider_unavailable` on every delivery, which looks
+    // exactly like Google being down and would be chased as an outage.
+    if (env.ROUTE_PROVIDER === 'google' && env.GOOGLE_MAPS_SERVER_KEY === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['GOOGLE_MAPS_SERVER_KEY'],
+        message: 'GOOGLE_MAPS_SERVER_KEY is required when ROUTE_PROVIDER=google',
+      });
     }
 
     if (env.NODE_ENV !== 'production') return;

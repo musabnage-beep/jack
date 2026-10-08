@@ -41,6 +41,16 @@ dependencies:
   # employer's app is reading their position right now.
   geolocator: ^14.0.2
 
+  # The map on the order screen. Read-only: a pin, the door, and the line the
+  # server priced. Turn-by-turn stays with `url_launcher` above and whichever
+  # map app the driver already trusts, because a wrong instruction at a junction
+  # is a worse failure than a missing picture.
+  #
+  # The SDK key is not in this file and not in the Dart source. Android reads it
+  # from `android/local.properties` through a manifest placeholder, so a checkout
+  # without a key still builds and the key never reaches version control.
+  google_maps_flutter: ^2.9.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

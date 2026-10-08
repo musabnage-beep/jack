@@ -47,6 +47,8 @@ Map<String, Object?> orderJson({String status = 'out_for_delivery'}) =>
 Map<String, Object?> trackedJson({
   Duration age = Duration.zero,
   String? driverName = 'محمد',
+  Map<String, Object?>? destination,
+  Map<String, Object?>? route,
 }) => <String, Object?>{
   'orderId': 'ord_1',
   'isTracking': true,
@@ -58,8 +60,40 @@ Map<String, Object?> trackedJson({
     'speed': null,
     'recordedAt': DateTime.now().toUtc().subtract(age).toIso8601String(),
   },
+  'destination': destination,
+  'route': route,
   'staleAfterMs': 90000,
 };
+
+/// A priced route, aged against the same wall clock the card reads.
+///
+/// [age] is the lever: a route is only presentable while it is fresh, and the
+/// card's wording between a countdown and "جارٍ تحديث وقت الوصول" turns on
+/// nothing else.
+Map<String, Object?> livePricedRouteJson({
+  Duration age = Duration.zero,
+  int durationSeconds = 600,
+  int distanceMeters = 4000,
+}) {
+  final String computedAt = DateTime.now()
+      .toUtc()
+      .subtract(age)
+      .toIso8601String();
+
+  return <String, Object?>{
+    'available': true,
+    'route': <String, Object?>{
+      'distanceMeters': distanceMeters,
+      'durationSeconds': durationSeconds,
+      'points': <Map<String, Object?>>[
+        coordinatesJson(latitude: baseLatitude, longitude: baseLongitude),
+        coordinatesJson(),
+      ],
+      'computedAt': computedAt,
+      'originRecordedAt': computedAt,
+    },
+  };
+}
 
 void main() {
   late FakeApi api;
@@ -209,6 +243,92 @@ void main() {
     await show(tester, order: Order.fromJson(orderJson()));
 
     expect(find.text('عرض على الخريطة'), findsOneWidget);
+
+    await leave(tester);
+  });
+
+  testWidgets('a priced route puts a wait and a road distance on the card', (
+    WidgetTester tester,
+  ) async {
+    api.reply(
+      trackedJson(destination: coordinatesJson(), route: livePricedRouteJson()),
+    );
+    await show(tester, order: Order.fromJson(orderJson()));
+
+    expect(find.textContaining('الوصول بعد'), findsOneWidget);
+    expect(find.textContaining('على الطريق'), findsOneWidget);
+
+    await leave(tester);
+  });
+
+  testWidgets('the last ninety seconds are a sentence, not a countdown', (
+    WidgetTester tester,
+  ) async {
+    // A customer watching "٠٠:٤٧" tick down holds the provider to a precision it
+    // never offered. "يوشك على الوصول" is the same fact without the stopwatch.
+    api.reply(
+      trackedJson(
+        destination: coordinatesJson(),
+        route: livePricedRouteJson(durationSeconds: 60),
+      ),
+    );
+    await show(tester, order: Order.fromJson(orderJson()));
+
+    expect(find.text('يوشك على الوصول'), findsOneWidget);
+    expect(find.textContaining('الوصول بعد'), findsNothing);
+
+    await leave(tester);
+  });
+
+  testWidgets('a route the server could not price says so in words', (
+    WidgetTester tester,
+  ) async {
+    // The requirement that cannot be met by leaving a gap. An empty space where
+    // the arrival time goes reads as "still loading", and a customer waits for a
+    // number that is not coming.
+    api.reply(
+      trackedJson(
+        destination: coordinatesJson(),
+        route: routeUnavailableJson('provider_unavailable'),
+      ),
+    );
+    await show(tester, order: Order.fromJson(orderJson()));
+
+    expect(find.text('تعذر حساب وقت الوصول الآن'), findsOneWidget);
+    expect(find.textContaining('الوصول بعد'), findsNothing);
+    // The map and the driver's name are untouched: a provider that would not
+    // answer costs the arrival time and nothing else.
+    expect(find.text('محمد في الطريق إليك'), findsOneWidget);
+
+    await leave(tester);
+  });
+
+  testWidgets('a route that has aged out stops counting down from it', (
+    WidgetTester tester,
+  ) async {
+    // Four minutes on from a ten-minute estimate the arithmetic still produces a
+    // number. It is the most convincing kind of wrong this screen can be.
+    api.reply(
+      trackedJson(
+        destination: coordinatesJson(),
+        route: livePricedRouteJson(age: const Duration(minutes: 4)),
+      ),
+    );
+    await show(tester, order: Order.fromJson(orderJson()));
+
+    expect(find.text('جارٍ تحديث وقت الوصول'), findsOneWidget);
+    expect(find.textContaining('الوصول بعد'), findsNothing);
+
+    await leave(tester);
+  });
+
+  testWidgets('an order with no door to drive to still says something', (
+    WidgetTester tester,
+  ) async {
+    api.reply(trackedJson());
+    await show(tester, order: Order.fromJson(orderJson()));
+
+    expect(find.text('وقت الوصول غير معروف الآن'), findsOneWidget);
 
     await leave(tester);
   });

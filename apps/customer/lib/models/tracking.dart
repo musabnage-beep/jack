@@ -1,3 +1,5 @@
+import 'common.dart';
+import 'delivery_route.dart';
 import 'json.dart';
 
 /// Where the driver was, and when.
@@ -79,6 +81,8 @@ class OrderTracking {
     required this.staleAfter,
     this.driverName,
     this.location,
+    this.destination,
+    this.route = const RouteUnavailable(RouteUnavailableReason.unknown),
   });
 
   final String orderId;
@@ -89,6 +93,26 @@ class OrderTracking {
   final String? driverName;
 
   final DriverLocation? location;
+
+  /// Where the order is going, so the map can draw the other end of the journey.
+  ///
+  /// Null for a pickup order, and null for a delivery whose saved coordinates
+  /// failed the server's own validation - it would rather send nothing than a
+  /// point this app would pin in the Atlantic. Null means the driver is drawn
+  /// without a destination; it never means substitute the branch or a zero.
+  final Coordinates? destination;
+
+  /// The road route from [location] to [destination], or the reason there is
+  /// none.
+  ///
+  /// Always a value and never merely absent, so "we could not price this
+  /// journey" is distinguishable from "nobody has tried" - and so this app is
+  /// never left with a gap it might fill with an estimate of its own.
+  ///
+  /// It arrives only on the REST read. The socket carries positions, so a route
+  /// held here goes out of date between reads and `remainingSeconds` is what
+  /// notices; see `kRoutePollInterval` in the controller.
+  final RouteOutcome route;
 
   /// How old a fix may be before it must be presented as a last-known position
   /// rather than a live one. Sent by the server so the rule lives in one place.
@@ -121,6 +145,10 @@ class OrderTracking {
       location: (isTracking && location != null)
           ? DriverLocation.fromJson(location)
           : null,
+      destination: json.objOrNull('destination') == null
+          ? null
+          : Coordinates.fromJson(json.obj('destination')),
+      route: RouteOutcome.fromJson(json.objOrNull('route')),
       staleAfter: Duration(
         milliseconds: json.integerOr(
           'staleAfterMs',
@@ -140,16 +168,27 @@ class OrderTracking {
     return fix == null || fix.ageAt(now) >= staleAfter;
   }
 
+  /// [clearLocation] drops the drawn route with the fix, and not as a
+  /// convenience. The line's first point *is* where the driver was, so keeping it
+  /// would put back on screen exactly what clearing the position was meant to
+  /// remove - and would do it in the one case, the window shutting, where that
+  /// matters most.
   OrderTracking copyWith({
     bool? isTracking,
     String? driverName,
     DriverLocation? location,
+    Coordinates? destination,
+    RouteOutcome? route,
     bool clearLocation = false,
   }) => OrderTracking(
     orderId: orderId,
     isTracking: isTracking ?? this.isTracking,
     driverName: driverName ?? this.driverName,
     location: clearLocation ? null : (location ?? this.location),
+    destination: destination ?? this.destination,
+    route: clearLocation
+        ? const RouteUnavailable(RouteUnavailableReason.noOrigin)
+        : (route ?? this.route),
     staleAfter: staleAfter,
   );
 }

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jack_customer/core/api/api_exception.dart';
+import 'package:jack_customer/models/delivery_route.dart';
 import 'package:jack_customer/models/tracking.dart';
 
 import '../support/tracking_fixtures.dart';
@@ -141,6 +142,63 @@ void main() {
       expect(state.location, isNull);
     });
 
+    test(
+      'carries the door and the priced route when the server sends them',
+      () {
+        final OrderTracking state = OrderTracking.fromJson(
+          trackingJson(destination: coordinatesJson(), route: routeJson()),
+        );
+
+        expect(state.destination?.latitude, doorLatitude);
+        expect(state.destination?.longitude, doorLongitude);
+        expect(state.route, isA<RouteAvailable>());
+        expect((state.route as RouteAvailable).route.durationSeconds, 600);
+      },
+    );
+
+    test('an absent route is a reason, never a gap to fill in', () {
+      // A pickup order, an older server, a reply this app could not read: all
+      // three must arrive as a value, so no code below is left with a hole it
+      // might fill with an estimate of its own.
+      final OrderTracking state = OrderTracking.fromJson(trackingJson());
+
+      expect(state.destination, isNull);
+      expect(state.route, isA<RouteUnavailable>());
+    });
+
+    test('a route the server could not price keeps its own reason', () {
+      final OrderTracking state = OrderTracking.fromJson(
+        trackingJson(route: routeUnavailableJson('origin_stale')),
+      );
+
+      expect(
+        (state.route as RouteUnavailable).reason,
+        RouteUnavailableReason.originStale,
+      );
+    });
+
+    test('an unreadable route is a missing one, not a thrown read', () {
+      // The route is the one part of this reply the screen can do without. A
+      // malformed one must cost the customer their arrival time and nothing
+      // else - certainly not the order screen.
+      final OrderTracking state = OrderTracking.fromJson(
+        trackingJson(
+          destination: coordinatesJson(),
+          route: <String, Object?>{
+            'available': true,
+            'route': <String, Object?>{'distanceMeters': 'four kilometres'},
+          },
+        ),
+      );
+
+      expect(state.location, isNotNull);
+      expect(state.destination, isNotNull);
+      expect(
+        (state.route as RouteUnavailable).reason,
+        RouteUnavailableReason.unknown,
+      );
+    });
+
     test('an absent tracking flag is read as not tracking', () {
       // The safe direction. A reply this app cannot fully read must not open a
       // map; it is the open window that has to be asserted, never assumed.
@@ -179,6 +237,33 @@ void main() {
 
       expect(stopped.isTracking, isFalse);
       expect(stopped.location, isNull);
+    });
+
+    test('drops the drawn route with the position, not merely the pin', () {
+      // The line's first point *is* where the driver was. Keeping it would put
+      // back on screen exactly what clearing the position was meant to remove,
+      // and would do it in the one case - the window shutting - where that
+      // matters most.
+      final OrderTracking stopped = OrderTracking.fromJson(
+        trackingJson(destination: coordinatesJson(), route: routeJson()),
+      ).copyWith(isTracking: false, clearLocation: true);
+
+      expect(
+        (stopped.route as RouteUnavailable).reason,
+        RouteUnavailableReason.noOrigin,
+      );
+    });
+
+    test('a new position leaves the door where it was', () {
+      // Positions arrive on the socket and carry no destination with them. A
+      // move that blanked the door would redraw half the journey every few
+      // seconds.
+      final OrderTracking moved = OrderTracking.fromJson(
+        trackingJson(destination: coordinatesJson(), route: routeJson()),
+      ).copyWith(location: DriverLocation.fromJson(locationJson(atSecond: 30)));
+
+      expect(moved.destination?.latitude, doorLatitude);
+      expect(moved.location?.recordedAt.toUtc(), at(30));
     });
 
     test('keeps the server\'s stale limit across every change', () {

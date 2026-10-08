@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
-import { coordinatesSchema } from './common.js';
+import { coordinatesSchema, type Coordinates } from './common.js';
 import { LOCATION_BATCH_MAX, LOCATION_STALE_AFTER_MS } from '../tracking-rules.js';
+import { type RouteResult } from '../routing-rules.js';
 
 /* --------------------------------- reporting ------------------------------- */
 
@@ -120,6 +121,26 @@ export type OrderTrackingDto = {
   /** The driver's own first name, for "محمد في الطريق إليك". Null if untracked. */
   driverName: string | null;
   location: DriverLocationDto | null;
+  /**
+   * Where the order is going, so a map can draw the other end of the journey.
+   *
+   * Null for a pickup order, and null for a delivery order whose address
+   * snapshot failed coordinate validation - the API would rather send nothing
+   * than a destination the client would pin in the Atlantic. A client that gets
+   * null here shows the driver without a destination and says why; it does not
+   * substitute the branch, the city centre, or a zero.
+   */
+  destination: Coordinates | null;
+  /**
+   * The road route from the driver's last fix to that destination, or the reason
+   * there is none.
+   *
+   * Always present as a discriminated result and never merely absent, so a
+   * client can tell "we could not price this journey" apart from "we have not
+   * tried yet" - and so no client is ever left with a gap it might fill with an
+   * estimate of its own.
+   */
+  route: RouteResult;
   /**
    * How old a fix may be before the client must present it as a last-known
    * position rather than a live one. Sent so the rule lives in one place.

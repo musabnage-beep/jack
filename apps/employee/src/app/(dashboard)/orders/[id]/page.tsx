@@ -6,6 +6,7 @@ import { rethrowAsNotFound } from '@jack/web-kit';
 import { Card, CardHeader } from '@jack/web-kit';
 import { DriverTracking, OrderActions, OrderTimeline } from '@jack/web-kit';
 import { isTrackingActive } from '@jack/contracts';
+import { mapsBrowserKey } from '@jack/web-kit/server';
 import { runOrderAction } from '../actions';
 import { dateTime, money } from '@jack/web-kit';
 import {
@@ -181,7 +182,14 @@ export default async function OrderPage({
           {isTrackingActive(order.status) && tracking !== null && tracking.isTracking && (
             <Card>
               <CardHeader title="موقع المندوب" description="مباشر من تطبيق المندوب" />
-              <DriverTracking streamPath={`/orders/${order.id}/tracking`} initial={tracking} />
+              <DriverTracking
+                streamPath={`/orders/${order.id}/tracking`}
+                initial={tracking}
+                // Read here rather than in the client component so there is one
+                // accessor for it, with the reasoning attached, instead of a
+                // bare `process.env` in two dashboards.
+                mapsApiKey={mapsBrowserKey()}
+              />
             </Card>
           )}
 

@@ -1,8 +1,32 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// The Maps SDK key, read from local.properties and never committed.
+//
+// It has to reach the manifest, because that is the only place the Android Maps SDK
+// looks for it: there is no runtime API to hand it one, and a Flutter release build
+// has no process environment to read at startup either. So it arrives as a manifest
+// placeholder instead of being checked in beside the source.
+//
+// Empty is a supported value. A checkout with no key still builds and still runs -
+// the map renders as a grey surface, and every coordinate, distance and arrival time
+// on the order screen is in the text beside it, so the delivery is unaffected. A
+// build that refused to compile without a Google billing account would be a worse
+// failure than a missing picture.
+//
+// Restrict this key by package name and signing certificate in the Google Cloud
+// console. It ships inside the APK and can be extracted from one; the protection is
+// that it is useless anywhere else, not that it is secret.
+val mapsApiKey: String = Properties().run {
+    val properties = rootProject.file("local.properties")
+    if (properties.exists()) properties.inputStream().use { load(it) }
+    getProperty("maps.apiKey", "")
 }
 
 android {
@@ -28,6 +52,8 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        manifestPlaceholders["mapsApiKey"] = mapsApiKey
     }
 
     buildTypes {

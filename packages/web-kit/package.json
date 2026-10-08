@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@jack/contracts": "workspace:*",
+    "@vis.gl/react-google-maps": "^1.10.1",
     "socket.io-client": "^4.8.4"
   },
   "peerDependencies": {
@@ -26,6 +27,7 @@
   },
   "devDependencies": {
     "@jack/eslint-config": "workspace:*",
+    "@types/google.maps": "^3.66.5",
     "@types/node": "^22.10.5",
     "@types/react": "^19.0.7",
     "@types/react-dom": "^19.0.3",

@@ -6,17 +6,25 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api/api_exception.dart';
 import '../core/dates.dart';
+import '../core/distance.dart';
 import '../core/money.dart';
 import '../core/phone.dart';
+import '../core/tracking/route_rules.dart';
+import '../core/tracking/tracking_rules.dart';
 import '../data/orders_repository.dart';
+import '../data/tracking_repository.dart';
+import '../models/delivery_route.dart';
 import '../models/enums.dart';
+import '../models/location_fix.dart';
 import '../models/order.dart';
 import '../state/async_value.dart';
 import '../state/orders_controller.dart';
 import '../state/shift_controller.dart';
+import '../state/tracking_controller.dart';
 import '../theme/colors.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
+import '../widgets/delivery_map.dart';
 import '../widgets/error_view.dart';
 import '../widgets/order_card.dart';
 import '../widgets/status_pill.dart';
@@ -184,6 +192,8 @@ class _Body extends StatelessWidget {
 
         if (address != null) ...<Widget>[
           const SizedBox(height: Space.lg),
+          _RouteCard(order: order, address: address),
+          const SizedBox(height: Space.lg),
           _AddressCard(address: address, callablePhone: order.customerPhone),
         ],
 
@@ -279,11 +289,264 @@ class _DetailRow extends StatelessWidget {
   }
 }
 
-/// Where it goes, who receives it, and the two ways to reach them.
+/// How often the route is re-read while the driver is on the road.
 ///
-/// Calling and navigating are handed to whatever the handset has installed
-/// rather than embedded. A map inside the app would be a second thing to keep
-/// correct, and a driver already has the map they trust on their home screen.
+/// Thirty seconds, which is the server's own recompute floor: asking faster buys
+/// the same cached answer back, and asking slower would let the route age past the
+/// sixty seconds `remainingSeconds` will count down from, blanking the arrival
+/// time between reads for no reason.
+const Duration kRoutePollInterval = Duration(seconds: 30);
+
+/// The map, the arrival time and the distance - or the reason there is none.
+///
+/// Three sources feed it, and which one answers which question matters:
+///
+/// * The **destination** is the address snapshot already on this screen, not the
+///   `destination` field the tracking endpoint also returns. It is the address the
+///   order is being delivered to, it is on the phone before any network read, and
+///   validating it here means a driver in a lift is told the coordinates are
+///   unusable rather than being shown a blank card.
+/// * The **driver's position** is the fix this phone's own chip produced, taken
+///   from [TrackingController]. It is fresher than the server's copy and still
+///   true when the network is not.
+/// * The **route, the distance and the arrival time** are the server's, because
+///   they are the only part the phone cannot work out. Nothing here measures a
+///   straight line and calls it a distance.
+class _RouteCard extends StatefulWidget {
+  const _RouteCard({required this.order, required this.address});
+
+  final Order order;
+  final DeliveryAddress address;
+
+  @override
+  State<_RouteCard> createState() => _RouteCardState();
+}
+
+class _RouteCardState extends State<_RouteCard> {
+  /// Null until a read has answered.
+  ///
+  /// Deliberately distinct from an unavailable route: "we have not asked" is not
+  /// a failure, and the card shows no arrival line at all in that state rather
+  /// than a reason it was never given.
+  RouteOutcome? _route;
+
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(_RouteCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.order.status.isTracked != widget.order.status.isTracked) {
+      _schedule();
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  /// Asks for a route only inside the tracking window.
+  ///
+  /// Outside it the server holds no origin fix for this driver and would answer
+  /// `no_origin` every thirty seconds for as long as the screen is open. The card
+  /// still draws - the destination pin is exactly what a driver who has not set
+  /// off wants - it simply does not ask for an arrival time nobody can compute.
+  ///
+  /// The same call closes the poll again when the delivery ends, so a delivered,
+  /// cancelled or reassigned order stops asking rather than keeping a timer alive
+  /// behind a screen the driver has stopped looking at.
+  void _schedule() {
+    _poll?.cancel();
+    _poll = null;
+
+    if (!widget.order.status.isTracked) {
+      // Drops the route with the window. Keeping it would leave a countdown
+      // running on a delivery that is over.
+      if (_route != null) setState(() => _route = null);
+      return;
+    }
+
+    unawaited(_load());
+    _poll = Timer.periodic(kRoutePollInterval, (Timer _) => unawaited(_load()));
+  }
+
+  Future<void> _load() async {
+    final TrackingRepository tracking = context.read<TrackingRepository>();
+    try {
+      final RouteOutcome route = await tracking.routeFor(widget.order.id);
+      if (!mounted) return;
+      setState(() => _route = route);
+    } on ApiException catch (_) {
+      if (!mounted) return;
+      // Our own network rather than the provider's, and from here the app cannot
+      // tell which. `unknown` is the one reason that blames nothing specific,
+      // which is the honest thing to show for a question that never arrived.
+      setState(
+        () => _route = const RouteUnavailable(RouteUnavailableReason.unknown),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final TrackingController tracking = context.watch<TrackingController>();
+
+    // Only this order's fix. The controller samples one delivery at a time, and
+    // reading its position while it is tracking a different one would pin the
+    // driver on the wrong map.
+    final LocationFix? fix = tracking.orderId == widget.order.id
+        ? tracking.latest
+        : null;
+
+    final DeliveryMapView view = DeliveryMapView.of(
+      destination: Coordinates(
+        latitude: widget.address.latitude,
+        longitude: widget.address.longitude,
+      ),
+      driver: fix == null
+          ? null
+          : Coordinates(latitude: fix.latitude, longitude: fix.longitude),
+      route: _route ?? const RouteUnavailable(RouteUnavailableReason.unknown),
+      now: DateTime.now(),
+    );
+
+    return Card(
+      // The map runs to the card's edges, so the corners have to be cut by the
+      // card rather than guessed at by the platform view inside it.
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          DeliveryMap(view: view),
+          Padding(
+            padding: const EdgeInsets.all(Space.lg),
+            child: _RouteFacts(view: view, asked: _route != null),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The two numbers a driver acts on, or one sentence saying there are none.
+class _RouteFacts extends StatelessWidget {
+  const _RouteFacts({required this.view, required this.asked});
+
+  final DeliveryMapView view;
+
+  /// Whether a route has been asked for at all.
+  ///
+  /// False before the first read lands and false outside the tracking window. In
+  /// both cases no reason is printed, because "not asked" is not a failure and
+  /// drawing it as one would have a driver chasing a problem that is not there.
+  final bool asked;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors c = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+
+    final CoordinateProblem? problem = view.destinationProblem;
+    if (problem != null) {
+      return _Line(
+        icon: Icons.location_off_outlined,
+        color: c.warning,
+        child: Text(
+          // The one case where the card says what to do about it: a saved
+          // location this app will not pin is the branch's record to fix, and a
+          // driver standing on the pavement needs to know to ring instead.
+          '${problem.label} استخدم العنوان المكتوب أو اتصل بالعميل.',
+          style: text.bodySmall?.copyWith(color: c.textPrimary),
+        ),
+      );
+    }
+
+    return switch (view.eta) {
+      EtaKnown(
+        :final int remainingSeconds,
+        :final int distanceMeters,
+        :final bool arriving,
+      ) =>
+        _Line(
+          icon: Icons.schedule_outlined,
+          color: c.primary,
+          child: Row(
+            children: <Widget>[
+              Text(
+                arriving
+                    ? 'يوشك على الوصول'
+                    : 'الوصول بعد ${formatRemaining(remainingSeconds)}',
+                style: text.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: tabularFigures,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${formatDistance(distanceMeters)} على الطريق',
+                style: text.bodySmall?.copyWith(
+                  color: c.textSecondary,
+                  fontFeatures: tabularFigures,
+                ),
+              ),
+            ],
+          ),
+        ),
+
+      // No number, and never an empty space in place of one. A blank row reads as
+      // "still loading" and invites a driver to wait for an arrival time that is
+      // not coming.
+      EtaMissing(:final RouteUnavailableReason reason) when asked => _Line(
+        icon: Icons.schedule_outlined,
+        color: c.textTertiary,
+        child: Text(
+          reason.label,
+          style: text.bodySmall?.copyWith(color: c.textSecondary),
+        ),
+      ),
+
+      EtaMissing() => const SizedBox.shrink(),
+    };
+  }
+}
+
+/// An icon and a line of text, aligned to the text's first line.
+class _Line extends StatelessWidget {
+  const _Line({required this.icon, required this.color, required this.child});
+
+  final IconData icon;
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      Icon(icon, size: 18, color: color),
+      const SizedBox(width: Space.sm),
+      Expanded(child: child),
+    ],
+  );
+}
+
+/// Where it goes, who receives it, and the three ways to act on it.
+///
+/// Turn-by-turn is handed to whatever map app the handset has installed rather
+/// than driven from inside this app. The map above this card is read-only for that
+/// reason: a picture that is wrong costs a driver a glance, but an instruction
+/// that is wrong at a junction costs them the delivery, and the app they already
+/// trust is better at junctions than this one will ever be.
+///
+/// The handoff degrades rather than failing. A phone with no map app at all gets a
+/// message saying so, and the written address and the phone number beside it are
+/// enough to finish the delivery without either.
 class _AddressCard extends StatelessWidget {
   const _AddressCard({required this.address, required this.callablePhone});
 
@@ -305,15 +568,35 @@ class _AddressCard extends StatelessWidget {
     );
   }
 
+  /// Hands the destination to the installed map app.
+  ///
+  /// Coordinates when they are usable, and only then. A saved location that fails
+  /// validation - an unset column that arrived as (0, 0), a point in another
+  /// country - is not handed over as a pin, because a map app told to navigate to
+  /// the Atlantic will do exactly that and say nothing.
+  ///
+  /// The fallback is a *search* for the written address, which is a different
+  /// thing from a destination: `geo:0,0?q=...` is the documented form for "look
+  /// this up", the zeros are the scheme's placeholder rather than a place, and the
+  /// driver gets a list of candidates to choose from instead of a confident route
+  /// to nowhere. It is only reached when there is no coordinate to prefer.
   Future<void> _navigate(BuildContext context) async {
-    // `geo:` opens whichever map app the driver actually uses. The query
-    // repeats the coordinates so apps that ignore the path still land right.
-    final String point = '${address.latitude},${address.longitude}';
-    await _launch(
-      context,
-      Uri.parse('geo:$point?q=$point'),
-      'لا يوجد تطبيق خرائط على هذا الجهاز.',
+    final Coordinates destination = Coordinates(
+      latitude: address.latitude,
+      longitude: address.longitude,
     );
+
+    final Uri target;
+    if (isServiceableCoordinate(destination)) {
+      // The query repeats the coordinates so apps that ignore the path still
+      // land on the right point.
+      final String point = '${address.latitude},${address.longitude}';
+      target = Uri.parse('geo:$point?q=$point');
+    } else {
+      target = Uri.parse('geo:0,0?q=${Uri.encodeComponent(address.oneLine)}');
+    }
+
+    await _launch(context, target, 'لا يوجد تطبيق خرائط على هذا الجهاز.');
   }
 
   Future<void> _launch(BuildContext context, Uri uri, String onMissing) async {
@@ -387,7 +670,7 @@ class _AddressCard extends StatelessWidget {
                   child: OutlinedButton.icon(
                     onPressed: () => unawaited(_navigate(context)),
                     icon: const Icon(Icons.navigation_outlined),
-                    label: const Text('الخريطة'),
+                    label: const Text('ابدأ الملاحة'),
                   ),
                 ),
               ],

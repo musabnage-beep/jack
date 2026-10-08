@@ -54,6 +54,24 @@ String formatRelative(DateTime instant) {
   return amount.isEmpty ? formatDate(instant) : 'قبل $amount';
 }
 
+/// A wait still to go: "١٠ دقائق", or "أقل من دقيقة".
+///
+/// Rounds to the nearest minute and never shows seconds. The figure underneath it
+/// is a traffic estimate with an error bar of minutes; printing "٩:٤٧" would claim
+/// a precision no routing provider offered, and would turn a reassurance into a
+/// stopwatch the customer watches instead of believing.
+String formatRemaining(int seconds) {
+  if (seconds < 60) return 'أقل من دقيقة';
+
+  final int minutes = (seconds / 60).round();
+  if (minutes < 60) return _arabicPlural(minutes, _minutes);
+
+  final int hours = minutes ~/ 60;
+  final int rest = minutes % 60;
+  if (rest == 0) return _arabicPlural(hours, _hours);
+  return '${_arabicPlural(hours, _hours)} و ${_arabicPlural(rest, _minutes)}';
+}
+
 /// Arabic has singular, dual and two plural forms, and getting this wrong reads
 /// as broken rather than as merely informal: "قبل 2 دقائق" is not something a
 /// person would write.

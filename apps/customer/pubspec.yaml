@@ -40,6 +40,19 @@ dependencies:
   # support number has to be diallable.
   url_launcher: ^6.3.1
 
+  # The delivery map: the driver, the door, and the line the server priced.
+  # Read-only. The customer is not navigating anywhere - they are watching - so
+  # there is no turn-by-turn here, and the "عرض على الخريطة" handoff below the
+  # map stays for anyone who wants the full-screen version in an app they
+  # already trust.
+  #
+  # The SDK key is in neither this file nor the Dart source. Android reads it
+  # from `android/local.properties` through a manifest placeholder, and iOS from
+  # `ios/Flutter/Maps.xcconfig`, so a checkout without a key still builds: the
+  # map renders a grey rectangle and every fact on the card beside it still
+  # reads correctly.
+  google_maps_flutter: ^2.9.0
+
   # A driver's position, pushed. This sits beside `http` rather than replacing
   # it: everything else this app asks for is a question with an answer, and a
   # socket would be a connection held open for nothing. A moving van is the one

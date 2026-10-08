@@ -91,6 +91,10 @@ function snapshot(over: Partial<OrderTrackingDto> = {}): OrderTrackingDto {
     isTracking: true,
     driverName: 'محمد',
     location: fix('2026-03-14T08:59:00.000Z'),
+    destination: { latitude: 18.2289, longitude: 42.5012 },
+    // These tests are about the socket-to-SSE bridge, not about routing, so the
+    // default is the honest "nobody has priced this journey" rather than a route.
+    route: { available: false, reason: 'provider_unavailable' },
     staleAfterMs: 90_000,
     ...over,
   };

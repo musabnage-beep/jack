@@ -8,6 +8,7 @@ export * from './payment-rules.js';
 export * from './driver-rules.js';
 export * from './assignment-rules.js';
 export * from './tracking-rules.js';
+export * from './routing-rules.js';
 export * from './notifications.js';
 export * from './errors.js';
 export * from './events.js';

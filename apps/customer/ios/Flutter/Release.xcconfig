@@ -1,1 +1,7 @@
 #include "Generated.xcconfig"
+
+// The Maps SDK key, if this machine has one. `#include?` is the optional form:
+// a checkout without the file still builds, MAPS_API_KEY resolves to empty, and
+// the delivery map renders grey while every fact beside it still reads
+// correctly. See Maps.xcconfig.example.
+#include? "Maps.xcconfig"

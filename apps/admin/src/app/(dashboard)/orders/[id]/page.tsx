@@ -17,6 +17,7 @@ import {
   rethrowAsNotFound,
 } from '@jack/web-kit';
 import { isTrackingActive } from '@jack/contracts';
+import { mapsBrowserKey } from '@jack/web-kit/server';
 import { runOrderAction } from '../actions';
 import {
   fetchBranch,
@@ -204,7 +205,11 @@ export default async function OrderPage({
           {tracking !== null && tracking.isTracking && (
             <Card>
               <CardHeader title="موقع المندوب" description="مباشر من تطبيق المندوب." />
-              <DriverTracking streamPath={`/orders/${order.id}/tracking`} initial={tracking} />
+              <DriverTracking
+                streamPath={`/orders/${order.id}/tracking`}
+                initial={tracking}
+                mapsApiKey={mapsBrowserKey()}
+              />
             </Card>
           )}
 

@@ -26,6 +26,13 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- The Maps SDK key, substituted at build time from MAPS_API_KEY in
+	     ios/Flutter/Maps.xcconfig, which is not committed. AppDelegate reads it
+	     from here and hands it to GMSServices; an absent xcconfig leaves this an
+	     empty string, which the SDK answers with an unauthorised grey tile layer
+	     rather than a crash - see AppDelegate.swift. -->
+	<key>MapsApiKey</key>
+	<string>$(MAPS_API_KEY)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

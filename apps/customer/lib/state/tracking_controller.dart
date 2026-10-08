@@ -16,6 +16,19 @@ import '../models/tracking.dart';
 /// to, so the number is never visibly behind.
 const Duration kTrackingTickInterval = Duration(seconds: 10);
 
+/// How often the snapshot is re-read while the driver is on the road.
+///
+/// The socket carries positions and nothing else, so the route and the arrival
+/// time it implies only ever arrive on a REST read. Thirty seconds is the
+/// server's own recompute floor - asking faster buys a repeat of the answer - and
+/// it sits inside the route's sixty-second freshness window, so the arrival time
+/// does not blink out between reads.
+///
+/// Without this the map would open with one route and then keep it: the marker
+/// would move while the line behind it stayed where the driver was a quarter of
+/// an hour ago, which is the most convincing kind of wrong this screen can be.
+const Duration kRoutePollInterval = Duration(seconds: 30);
+
 /// One order's live map.
 ///
 /// Built around a single rule: **the screen may only ever say something the
@@ -53,6 +66,7 @@ class TrackingController extends ChangeNotifier {
   StreamSubscription<RealtimeEvent>? _events;
   StreamSubscription<bool>? _connection;
   Timer? _tick;
+  Timer? _routePoll;
 
   String? _orderId;
 
@@ -125,6 +139,8 @@ class TrackingController extends ChangeNotifier {
 
     _tick?.cancel();
     _tick = null;
+    _routePoll?.cancel();
+    _routePoll = null;
     await _events?.cancel();
     _events = null;
     await _connection?.cancel();
@@ -278,22 +294,34 @@ class TrackingController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Runs the redraw timer exactly while there is an age on screen to age.
+  /// Runs both timers exactly while there is a map on screen for them to serve.
+  ///
+  /// The fast one only redraws: it is what turns "منذ دقيقتين" into "منذ ٣ دقائق"
+  /// and what lets a fix cross into stale, both of which have to happen while
+  /// nothing is arriving. The slow one re-reads the snapshot, which is the only
+  /// way a new route and a new arrival time ever get here.
   void _syncTicker() {
     final bool needed = hasLivePosition;
-    if (needed && _tick == null) {
-      _tick = Timer.periodic(kTrackingTickInterval, (Timer _) {
+    if (needed) {
+      _tick ??= Timer.periodic(kTrackingTickInterval, (Timer _) {
         notifyListeners();
       });
-    } else if (!needed) {
+      _routePoll ??= Timer.periodic(kRoutePollInterval, (Timer _) {
+        final String? orderId = _orderId;
+        if (orderId != null) unawaited(_refresh(orderId));
+      });
+    } else {
       _tick?.cancel();
       _tick = null;
+      _routePoll?.cancel();
+      _routePoll = null;
     }
   }
 
   @override
   void dispose() {
     _tick?.cancel();
+    _routePoll?.cancel();
     unawaited(_events?.cancel());
     unawaited(_connection?.cancel());
     super.dispose();

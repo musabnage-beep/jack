@@ -39,23 +39,73 @@ Map<String, Object?> locationJson({
   'recordedAt': at(atSecond).toIso8601String(),
 };
 
+/// The customer's door: a few hundred metres north-east of the branch, and a
+/// real point inside the service area.
+const double doorLatitude = 24.72;
+const double doorLongitude = 46.68;
+
+Map<String, Object?> coordinatesJson({
+  double latitude = doorLatitude,
+  double longitude = doorLongitude,
+}) => <String, Object?>{'latitude': latitude, 'longitude': longitude};
+
+/// One priced `RouteResult`.
+///
+/// [computedAtSecond] is the lever every freshness test pulls: a route is a
+/// measurement with a time on it, and the arrival time shown from it is this
+/// figure minus however long ago it was taken.
+Map<String, Object?> routeJson({
+  int distanceMeters = 4000,
+  int durationSeconds = 600,
+  int computedAtSecond = 0,
+  List<Map<String, Object?>>? points,
+}) => <String, Object?>{
+  'available': true,
+  'route': <String, Object?>{
+    'distanceMeters': distanceMeters,
+    'durationSeconds': durationSeconds,
+    'points':
+        points ??
+        <Map<String, Object?>>[
+          coordinatesJson(latitude: baseLatitude, longitude: baseLongitude),
+          coordinatesJson(),
+        ],
+    'computedAt': at(computedAtSecond).toIso8601String(),
+    'originRecordedAt': at(computedAtSecond).toIso8601String(),
+  },
+};
+
+/// The other half of the union: no route, and the server's reason why.
+Map<String, Object?> routeUnavailableJson(String reason) => <String, Object?>{
+  'available': false,
+  'reason': reason,
+};
+
 /// One `OrderTrackingDto`.
 ///
 /// [fixAtSecond] null means the window is open and nothing has been reported
 /// yet, which is a real state and not a missing fixture: it is what a customer
 /// sees in the seconds between the order leaving the branch and the driver's
 /// phone producing its first reading.
+///
+/// [destination] and [route] default to absent, which is also a real reply - a
+/// pickup order has no door to drive to - so a test that cares about either has
+/// to say so.
 Map<String, Object?> trackingJson({
   String orderId = 'ord_1',
   bool isTracking = true,
   String? driverName = 'محمد',
   int? fixAtSecond = 0,
   int staleAfterMs = 90000,
+  Map<String, Object?>? destination,
+  Map<String, Object?>? route,
 }) => <String, Object?>{
   'orderId': orderId,
   'isTracking': isTracking,
   'driverName': driverName,
   'location': fixAtSecond == null ? null : locationJson(atSecond: fixAtSecond),
+  'destination': destination,
+  'route': route,
   'staleAfterMs': staleAfterMs,
 };
 

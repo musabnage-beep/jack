@@ -2,9 +2,11 @@ import { WS_EVENTS } from '@jack/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocationFixInput } from '@jack/contracts';
 
+import { RoutingService } from '../../routing/routing.service';
 import { TrackingService } from '../tracking.service';
 import type { OrderAudienceService } from '../../realtime/order-audience.service';
 import type { PrismaService } from '../../common/prisma/prisma.service';
+import type { ProviderRouteResult } from '../../routing/route-provider';
 import type { RealtimeService } from '../../realtime/realtime.service';
 import type { RequestDriver, RequestUser } from '../../auth/auth.types';
 
@@ -41,6 +43,8 @@ function build(options?: {
   /** Whether the conditional last-known update matched a row. */
   advanced?: boolean;
   order?: unknown;
+  /** What the route provider answers. Defaults to a priced journey. */
+  route?: ProviderRouteResult;
 }) {
   const {
     status = 'out_for_delivery',
@@ -77,13 +81,41 @@ function build(options?: {
 
   const audience = { mayWatch: vi.fn().mockResolvedValue(true) };
 
+  // The real RoutingService over a fake provider, rather than a mock of the
+  // service. Its validation, throttling and cache eviction are the parts of
+  // routing that tracking's behaviour actually depends on, so stubbing them out
+  // would leave the interesting half of this feature untested.
+  const provider = {
+    name: 'fake',
+    route: vi.fn().mockResolvedValue(options?.route ?? pricedRoute()),
+  };
+  const routing = new RoutingService(provider);
+
   const service = new TrackingService(
     prisma as unknown as PrismaService,
     realtime as unknown as RealtimeService,
     audience as unknown as OrderAudienceService,
+    routing,
   );
 
-  return { service, prisma, realtime, audience };
+  return { service, prisma, realtime, audience, routing, provider };
+}
+
+/** A journey Google might have priced: ten minutes, four kilometres. */
+function pricedRoute(): ProviderRouteResult {
+  return {
+    available: true,
+    route: {
+      distanceMeters: 4_000,
+      durationSeconds: 600,
+      points: [
+        { latitude: 24.7136, longitude: 46.6753 },
+        { latitude: 24.72, longitude: 46.68 },
+      ],
+      computedAt: new Date().toISOString(),
+      originRecordedAt: new Date().toISOString(),
+    },
+  };
 }
 
 /**

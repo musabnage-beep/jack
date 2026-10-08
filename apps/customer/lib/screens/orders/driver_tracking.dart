@@ -5,11 +5,15 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/dates.dart';
+import '../../core/distance.dart';
+import '../../core/tracking/route_rules.dart';
+import '../../models/delivery_route.dart';
 import '../../models/order.dart';
 import '../../models/tracking.dart';
 import '../../state/tracking_controller.dart';
 import '../../theme/colors.dart';
 import '../../theme/tokens.dart';
+import '../../ui/tracking_map.dart';
 
 /// Where the driver is, on the order they are carrying.
 ///
@@ -85,6 +89,11 @@ class _DriverTrackingState extends State<DriverTracking> {
     return _TrackingCard(
       driverName: state.driverName,
       at: at,
+      // Built here rather than in the card, so that the one place the clock is
+      // read is the one place the arrival time is decided. A `DateTime.now()`
+      // further down the tree would let the countdown and the age beside it be
+      // computed a frame apart.
+      view: TrackingMapView.of(tracking: state, now: DateTime.now()),
       isStale: tracking.isStale,
       isConnected: tracking.isConnected,
     );
@@ -95,19 +104,20 @@ class _TrackingCard extends StatelessWidget {
   const _TrackingCard({
     required this.driverName,
     required this.at,
+    required this.view,
     required this.isStale,
     required this.isConnected,
   });
 
   final String? driverName;
   final DriverLocation at;
+  final TrackingMapView view;
   final bool isStale;
   final bool isConnected;
 
   @override
   Widget build(BuildContext context) {
     final JackColors colors = context.colors;
-    final TextTheme text = Theme.of(context).textTheme;
 
     // The name is the driver's own, and it is the whole reason this line is
     // warmer than a status badge. Without one the sentence still has to work,
@@ -122,7 +132,7 @@ class _TrackingCard extends StatelessWidget {
     // leave a hole on every order that is not on the road.
     return Container(
       margin: const EdgeInsets.only(bottom: Space.xl),
-      padding: const EdgeInsets.all(Space.lg),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: colors.surfaceMuted,
         borderRadius: Radii.cardRadius,
@@ -130,63 +140,106 @@ class _TrackingCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: colors.primarySurface,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.delivery_dining_rounded,
-                  size: 22,
-                  color: colors.primary,
-                ),
-              ),
-              const SizedBox(width: Space.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(headline, style: text.titleSmall),
-                    const SizedBox(height: Space.xxs),
-                    _Freshness(
-                      at: at,
-                      isStale: isStale,
-                      isConnected: isConnected,
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          TrackingMap(view: view, isStale: isStale),
+          Padding(
+            padding: const EdgeInsets.all(Space.lg),
+            child: _Details(
+              headline: headline,
+              at: at,
+              eta: view.eta,
+              isStale: isStale,
+              isConnected: isConnected,
+            ),
           ),
-          // Offered only on a fix that is still current. A button labelled
-          // "show on the map" next to a nine-minute-old reading would hand the
-          // customer a pin and let them believe somebody is standing on it.
-          if (!isStale) ...<Widget>[
-            const SizedBox(height: Space.md),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                onPressed: () => unawaited(_openMap(context)),
-                icon: const Icon(Icons.map_outlined, size: 18),
-                label: const Text('عرض على الخريطة'),
+        ],
+      ),
+    );
+  }
+}
+
+/// Everything the map cannot say: who, how fresh, how long, how far.
+class _Details extends StatelessWidget {
+  const _Details({
+    required this.headline,
+    required this.at,
+    required this.eta,
+    required this.isStale,
+    required this.isConnected,
+  });
+
+  final String headline;
+  final DriverLocation at;
+  final EtaView eta;
+  final bool isStale;
+  final bool isConnected;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: colors.primarySurface,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.delivery_dining_rounded,
+                size: 22,
+                color: colors.primary,
+              ),
+            ),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(headline, style: text.titleSmall),
+                  const SizedBox(height: Space.xxs),
+                  _Freshness(
+                    at: at,
+                    isStale: isStale,
+                    isConnected: isConnected,
+                  ),
+                ],
               ),
             ),
           ],
+        ),
+        const SizedBox(height: Space.md),
+        _Arrival(eta: eta),
+        // Offered only on a fix that is still current. A button labelled
+        // "show on the map" next to a nine-minute-old reading would hand the
+        // customer a pin in an app that has no way of telling them how old it is.
+        if (!isStale) ...<Widget>[
+          const SizedBox(height: Space.xs),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: () => unawaited(_openMap(context)),
+              icon: const Icon(Icons.map_outlined, size: 18),
+              label: const Text('عرض على الخريطة'),
+            ),
+          ),
         ],
-      ),
+      ],
     );
   }
 
   /// Hands the last-known point to whatever map app the phone has.
   ///
-  /// This app carries no map SDK: rendering a tile layer would mean a key, a
-  /// billing account and a second copy of the routing the customer's own map
-  /// already does better. A refusal is silent - the position is already on
-  /// screen in words, and a snackbar about a missing map app is noise.
+  /// The full-screen version, and a handoff rather than a feature: the embedded
+  /// map above has no search, no street view and no way to look up a road name,
+  /// and the app the customer already has does all three. A refusal is silent -
+  /// the position is on screen in words and in a picture already, and a snackbar
+  /// about a missing map app is noise.
   Future<void> _openMap(BuildContext context) async {
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     final String point = '${at.latitude},${at.longitude}';
@@ -205,6 +258,69 @@ class _TrackingCard extends StatelessWidget {
       messenger.showSnackBar(
         const SnackBar(content: Text('تعذر فتح تطبيق الخرائط على جهازك.')),
       );
+    }
+  }
+}
+
+/// How long the wait is, or one sentence saying nobody knows.
+///
+/// There is no third rendering. An arrival time this app could not get is not an
+/// empty space and not a spinner - both read as "coming shortly", which is the
+/// one thing that must not be implied by accident. It is a sentence, in the muted
+/// colour that everything else on this card uses for "we are telling you less
+/// than you asked for".
+///
+/// Nothing here computes a time. [EtaView] already decided, from the route's own
+/// `computedAt`, whether there is a number at all; this only chooses words.
+class _Arrival extends StatelessWidget {
+  const _Arrival({required this.eta});
+
+  final EtaView eta;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+
+    switch (eta) {
+      case EtaKnown(
+        :final int remainingSeconds,
+        :final int distanceMeters,
+        :final bool arriving,
+      ):
+        return Row(
+          children: <Widget>[
+            Icon(Icons.schedule_rounded, size: 16, color: colors.primary),
+            const SizedBox(width: Space.sm),
+            Text(
+              arriving
+                  ? 'يوشك على الوصول'
+                  : 'الوصول بعد ${formatRemaining(remainingSeconds)}',
+              style: text.bodyMedium?.copyWith(
+                color: colors.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              '${formatDistance(distanceMeters)} على الطريق',
+              style: text.bodySmall?.copyWith(color: colors.textSecondary),
+            ),
+          ],
+        );
+      case EtaMissing(:final RouteUnavailableReason reason):
+        return Row(
+          children: <Widget>[
+            Icon(Icons.schedule_rounded, size: 16, color: colors.textTertiary),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Text(
+                reason.label,
+                style: text.bodySmall?.copyWith(color: colors.textSecondary),
+              ),
+            ),
+          ],
+        );
     }
   }
 }

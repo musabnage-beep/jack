@@ -5,8 +5,10 @@ import {
   acceptFixTimestamp,
   isNewerFix,
   isTrackingActive,
+  validateCoordinate,
 } from '@jack/contracts';
 import type {
+  Coordinates,
   DriverLocationDto,
   LocationFixInput,
   LocationReportInput,
@@ -19,6 +21,7 @@ import { AppException } from '../common/errors/app.exception';
 import { OrderAudienceService } from '../realtime/order-audience.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { RoutingService } from '../routing/routing.service';
 import type { RequestDriver, RequestUser } from '../auth/auth.types';
 
 /**
@@ -68,6 +71,7 @@ export class TrackingService {
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeService,
     private readonly audience: OrderAudienceService,
+    private readonly routing: RoutingService,
   ) {}
 
   /* --------------------------------- ingest -------------------------------- */
@@ -213,6 +217,8 @@ export class TrackingService {
       where: { id: orderId },
       select: {
         status: true,
+        shipLatitude: true,
+        shipLongitude: true,
         delivery: {
           select: {
             lastLatitude: true,
@@ -232,6 +238,11 @@ export class TrackingService {
       isTracking: false,
       driverName: null,
       location: null,
+      // No destination and no route outside the window either. A delivered order
+      // that still answered with the customer's coordinates would let a finished
+      // map keep drawing the half of the journey it still had.
+      destination: null,
+      route: { available: false, reason: 'no_destination' },
       staleAfterMs: DEFAULT_TRACKING_STALE_AFTER_MS,
     };
 
@@ -239,6 +250,23 @@ export class TrackingService {
     if (!isTrackingActive(order.status) || delivery == null) return untracked;
 
     const { lastLatitude, lastLongitude, lastLocationAt } = delivery;
+
+    // Validated here rather than trusted. These columns are a snapshot taken at
+    // checkout, and a snapshot of a bad address is still a bad address; sending
+    // (0, 0) to a client would put a destination pin in the Atlantic.
+    const destination = validatedDestination(order.shipLatitude, order.shipLongitude);
+
+    const origin =
+      lastLatitude === null || lastLongitude === null
+        ? null
+        : { latitude: lastLatitude, longitude: lastLongitude };
+
+    const route = await this.routing.forDelivery({
+      orderId,
+      origin,
+      originRecordedAt: lastLocationAt,
+      destination,
+    });
 
     return {
       orderId,
@@ -257,6 +285,8 @@ export class TrackingService {
               speed: delivery.lastSpeed,
               recordedAt: lastLocationAt.toISOString(),
             },
+      destination,
+      route,
       staleAfterMs: DEFAULT_TRACKING_STALE_AFTER_MS,
     };
   }
@@ -326,6 +356,12 @@ export class TrackingService {
     });
 
     this.realtime.closeOrderRoom(orderId);
+
+    // The cached route goes with the room. It was priced from the old driver's
+    // position, so leaving it behind would let a reassigned order serve the
+    // previous driver's journey to the next one - and on a completed order it
+    // would be an ETA to a door that has already been knocked on.
+    this.routing.forget(orderId);
   }
 
   /* -------------------------------- retention ------------------------------- */
@@ -343,6 +379,24 @@ export class TrackingService {
     });
     return count;
   }
+}
+
+/**
+ * The order's delivery coordinates, if they are a real place.
+ *
+ * Two columns rather than a pair, because that is how the snapshot is stored and
+ * either one can be null on a pickup order. A pair that fails validation comes
+ * back as null and is reported to the client as "no destination", which is the
+ * truthful answer: the business has an address for this order but not a location,
+ * and someone needs to fix the address rather than watch a pin in the sea.
+ */
+function validatedDestination(
+  latitude: number | null,
+  longitude: number | null,
+): Coordinates | null {
+  if (latitude === null || longitude === null) return null;
+  const point = { latitude, longitude };
+  return validateCoordinate(point).valid ? point : null;
 }
 
 /** A fix with its timestamp already parsed, so nothing downstream re-parses it. */

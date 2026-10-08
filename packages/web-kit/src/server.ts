@@ -13,6 +13,6 @@ export { createSessionLayer } from './lib/session';
 export type { SessionConfig, SessionLayer } from './lib/session';
 export { createSignInAction } from './lib/sign-in';
 export type { SignInConfig } from './lib/sign-in';
-export { apiUrl, isSecureDeployment } from './lib/env';
+export { apiUrl, isSecureDeployment, mapsBrowserKey } from './lib/env';
 export { trackingStream } from './lib/tracking-stream';
 export type { TrackingStreamOptions } from './lib/tracking-stream';
