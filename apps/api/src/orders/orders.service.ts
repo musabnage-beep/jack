@@ -8,11 +8,13 @@ import {
   assignmentNotification,
   availableActions,
   canCustomerCancel,
+  collectsCashOnDelivery,
+  driverArrivedNotification,
   isDriverStepAlreadyDone,
+  orderDeliveredNotification,
   resolveAssignment,
   resolveAssignmentAnswer,
   resolveTransition,
-  settlesOnDelivery,
   transitionRequiresReason,
   type AssignmentIntent,
   type DriverAvailability,
@@ -44,7 +46,13 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { SETTING_KEYS, SettingsService } from '../settings/settings.service';
 import { NO_LAST_KNOWN_LOCATION, TrackingService } from '../tracking/tracking.service';
-import { toDriverOrderDto, toOrderDto, toOrderStatusEventDto } from './orders.mapper';
+import { DeliveryVerificationService, newDeliveryCode } from './delivery-verification.service';
+import {
+  toCustomerOrderDto,
+  toDriverOrderDto,
+  toOrderDto,
+  toOrderStatusEventDto,
+} from './orders.mapper';
 import type { OrderRow } from './orders.mapper';
 import type { RequestDriver, RequestUser } from '../auth/auth.types';
 
@@ -141,6 +149,7 @@ export class OrdersService {
     private readonly settings: SettingsService,
     private readonly notifications: NotificationsService,
     private readonly tracking: TrackingService,
+    private readonly verification: DeliveryVerificationService,
   ) {}
 
   /* ------------------------------- customer ------------------------------- */
@@ -158,7 +167,11 @@ export class OrdersService {
     // Somebody else's order reads as missing: answering "forbidden" would
     // confirm the id is real.
     if (order === null) throw AppException.notFound('Order');
-    return toOrderDto(order);
+
+    // The one response in the system that carries the delivery code, and the only
+    // one that could: this method has already matched the order to the signed-in
+    // customer. The lookup is skipped entirely unless a driver is at the door.
+    return toCustomerOrderDto(order, await this.verification.codeForCustomer(order));
   }
 
   /**
@@ -551,6 +564,8 @@ export class OrdersService {
       });
     }
 
+    const deliveryCodeVerified = await this.verifyDeliveryCodeIfRequired(order, input);
+
     return this.applyTransition({
       orderId: order.id,
       action: input.action,
@@ -558,12 +573,54 @@ export class OrdersService {
       actorId,
       note: input.note ?? null,
       reason: input.reason ?? null,
+      deliveryCodeVerified,
       // The answer to a delivered or failed step is an order that has stopped
       // being live work, so it is redacted the same as the history tab would
       // be. A driver who has just handed the bag over does not need the number
       // carried back to them in the receipt.
       map: toDriverOrderDto,
     });
+  }
+
+  /**
+   * Spends the customer's code, if this step is one the code grants.
+   *
+   * Which steps those are is read off the transition table rather than listed
+   * here, so the rule lives in one place: resolving the driver's rule for the
+   * status the order is in answers "does this particular move need a witness".
+   *
+   * This runs *ahead* of the row lock, and that is the awkward part of the design
+   * rather than an oversight. A guess has to be counted even when the request is
+   * refused, so it cannot be inside a transaction that rolls back; and the
+   * transaction cannot trust what happened out here, so it asserts the
+   * verification again under the lock. The cost is a code spent on an order that
+   * was cancelled in the same half-second, which asks a driver for a new code.
+   * The alternative is a brute-force cap that resets itself on every wrong
+   * answer, which is no cap at all.
+   *
+   * A refusal here is the pure state machine's refusal, not a second opinion: an
+   * action the table does not grant this driver from this status is left entirely
+   * to `applyTransition` to turn down, with the proper code.
+   */
+  private async verifyDeliveryCodeIfRequired(
+    order: { id: string; status: OrderStatus },
+    input: DriverOrderActionInput,
+  ): Promise<boolean> {
+    const preview = resolveTransition({
+      current: order.status,
+      action: input.action,
+      actor: 'driver',
+    });
+    if (!preview.ok || preview.rule.requiresDeliveryCode !== true) return false;
+
+    if (input.deliveryCode === undefined) {
+      throw AppException.validation({
+        deliveryCode: ['Ask the customer for the code shown in their app.'],
+      });
+    }
+
+    await this.verification.consume(order.id, input.deliveryCode);
+    return true;
   }
 
   /**
@@ -638,14 +695,24 @@ export class OrdersService {
     note?: string | null;
     reason?: string | null;
     courierId?: string | null;
+    /**
+     * True when the caller has already spent the customer's code on this step.
+     *
+     * Passed in rather than checked here because counting a wrong guess cannot
+     * happen inside this transaction - see `verifyDeliveryCodeIfRequired`. What
+     * happens here is the assertion: a rule that requires a code and a caller who
+     * did not present one is refused under the lock, so the pre-check is a place
+     * the work is done and never the place the decision is made.
+     */
+    deliveryCodeVerified?: boolean;
     /** How the saved order is rendered back. Drivers get the redacting mapper. */
     map?: (row: OrderRow) => OrderDto;
   }): Promise<OrderDto> {
     const committed = await this.prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<
-        Array<{ status: OrderStatus; payment_method: PaymentMethod }>
+        Array<{ status: OrderStatus; payment_method: PaymentMethod; total: number }>
       >`
-        SELECT status, payment_method
+        SELECT status, payment_method, total
         FROM orders WHERE id = ${params.orderId}::uuid
         FOR UPDATE
       `;
@@ -660,17 +727,22 @@ export class OrdersService {
 
       if (!outcome.ok) throw transitionException(outcome.code, outcome.message);
 
+      if (outcome.rule.requiresDeliveryCode === true && params.deliveryCodeVerified !== true) {
+        throw AppException.badRequest(
+          ERROR_CODES.OTP_INVALID,
+          'Ask the customer for the code shown in their app.',
+        );
+      }
+
       const now = new Date();
       const data: Prisma.OrderUncheckedUpdateInput = { status: outcome.to };
 
-      if (outcome.to === 'delivered') {
-        data.deliveredAt = now;
-        // Cash is in the employee's hand at this point. A card order that was
-        // never confirmed by the provider stays unpaid.
-        if (settlesOnDelivery(current.payment_method)) {
-          data.paymentStatus = 'paid';
-        }
-      }
+      // `deliveredAt` and nothing else. `paymentStatus` deliberately does not move
+      // for a cash order here, which is a change from how this used to work: the
+      // bag changing hands and the business having the money are two events, and
+      // the amount of cash the driver is now carrying is recorded on the delivery
+      // leg as the debt it actually is.
+      if (outcome.to === 'delivered') data.deliveredAt = now;
 
       if (outcome.to === 'cancelled') {
         data.cancelledAt = now;
@@ -687,6 +759,9 @@ export class OrdersService {
         to: outcome.to,
         courierId: params.courierId ?? null,
         reason: params.reason ?? null,
+        note: params.note ?? null,
+        cashToCollect: collectsCashOnDelivery(current.payment_method) ? current.total : null,
+        deliveryCodeVerified: params.deliveryCodeVerified === true,
         now,
       });
 
@@ -727,6 +802,8 @@ export class OrdersService {
     // write, a buzz cannot be taken back.
     if (committed.leg !== null) await this.notifyAssignedDriver(saved, committed.leg);
 
+    await this.notifyCustomerOfHandover(saved, committed.to);
+
     // Same reason, and a sharper one: this opens and closes the customer's live
     // map. Announcing from inside the transaction could put a driver on a
     // customer's screen for an order that never committed.
@@ -737,6 +814,55 @@ export class OrdersService {
     });
 
     return (params.map ?? toOrderDto)(saved);
+  }
+
+  /**
+   * Tells the customer the driver is outside, and then that it is over.
+   *
+   * The arrival push carries no code. A notification renders on a locked handset
+   * to whoever is holding it, which is the least private surface the product has,
+   * and a delivery code there would be readable by the person who picked the phone
+   * up off the table - defeating the one thing the code exists to prove. So it says
+   * come and look; the code is behind the lock, on the order screen.
+   *
+   * Dedupe does the rest of the work. The arrival key carries the arrival instant,
+   * so a driver who gives up and is sent back buzzes the customer again, which is
+   * exactly right; the delivered key is the order alone, because an order is
+   * delivered once.
+   */
+  private async notifyCustomerOfHandover(
+    order: {
+      id: string;
+      orderNumber: string;
+      customerId: string;
+      delivery?: { arrivedAt: Date | null } | null;
+    },
+    to: OrderStatus,
+  ): Promise<void> {
+    if (to === 'arrived') {
+      // The leg's own stamp, never a fresh clock. The key is built from it, so a
+      // retry that re-enters this path has to produce the key it produced the
+      // first time or the suppression is worthless. No leg means nothing arrived.
+      const arrivedAt = order.delivery?.arrivedAt;
+      if (arrivedAt === null || arrivedAt === undefined) return;
+
+      await this.notifications.notify(
+        order.customerId,
+        driverArrivedNotification({
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          arrivedAt,
+        }),
+      );
+      return;
+    }
+
+    if (to === 'delivered') {
+      await this.notifications.notify(
+        order.customerId,
+        orderDeliveredNotification({ orderId: order.id, orderNumber: order.orderNumber }),
+      );
+    }
   }
 
   /**
@@ -796,6 +922,12 @@ export class OrdersService {
    *
    * `atStoreAt` is the one exception and is always the driver's own: nobody else
    * may report it, so an external rider's leg simply has none.
+   *
+   * Two of the steps do more than stamp a column. Arriving mints the code the
+   * customer is about to read out, so that the code's life and the visit's life
+   * are the same thing. Delivering writes the proof of the handover, and it has
+   * to happen here rather than afterwards because the position it copies is
+   * erased moments later by `releaseDriver`.
    */
   private async recordDeliveryLeg(
     tx: Prisma.TransactionClient,
@@ -807,6 +939,12 @@ export class OrdersService {
       to: OrderStatus;
       courierId: string | null;
       reason: string | null;
+      /** The driver's free-text note, kept as the recipient note on a handover. */
+      note: string | null;
+      /** Halalas the driver is taking in hand, on a cash order and nowhere else. */
+      cashToCollect: number | null;
+      /** Whether the customer's code was actually spent to get here. */
+      deliveryCodeVerified: boolean;
       now: Date;
     },
   ): Promise<AssignedCourier | null> {
@@ -855,13 +993,21 @@ export class OrdersService {
       return null;
     }
 
+    if (params.action === 'mark_delivered') {
+      await this.recordHandover(tx, params);
+      return null;
+    }
+
     const stamp: Partial<Record<OrderAction, Prisma.DeliveryUpdateInput>> = {
       accept_assignment: { acceptedAt: params.now },
       mark_at_store: { atStoreAt: params.now },
       mark_picked_up: { pickedUpAt: params.now },
       mark_out_for_delivery: { dispatchedAt: params.now },
-      mark_arrived: { arrivedAt: params.now },
-      mark_delivered: { deliveredAt: params.now },
+      // Arriving is also when the code is minted, in the same write as the
+      // timestamp that justifies it. A code that outlives one visit is a code
+      // somebody can read off an old screen, so every arrival gets its own -
+      // including an arrival reported after a failed attempt and a retry.
+      mark_arrived: { arrivedAt: params.now, ...newDeliveryCode(params.now) },
       mark_delivery_failed: { failedAt: params.now, failureReason: params.reason },
     };
 
@@ -872,6 +1018,62 @@ export class OrdersService {
     // that is not an error.
     await tx.delivery.updateMany({ where: { orderId: params.orderId }, data });
     return null;
+  }
+
+  /**
+   * The handover itself: what happened, who witnessed it, and what the driver is
+   * now carrying.
+   *
+   * Four facts, and each is here because it answers a question somebody actually
+   * asks a fortnight later.
+   *
+   * `verifiedAt` is the witness, and it is written only when the customer's code
+   * was really spent. A branch closing out a delivery by hand leaves it null
+   * forever, which is the whole point: "delivered" and "delivered with the
+   * customer confirming it" must stay two different readings of the same row.
+   *
+   * The position is copied, not collected. It is the last fix live tracking
+   * already wrote, taken on its way out - `releaseDriver` runs moments after this
+   * and blanks those columns - and left null when the phone never reported one,
+   * because a proof that fills its own gaps from the delivery address is worse
+   * than a proof with a gap in it.
+   *
+   * The cash is recorded as a figure, not a payment. `paymentStatus` is not
+   * touched by this method or its caller.
+   *
+   * And the code is spent: cleared here so the one on the customer's screen
+   * cannot be read out a second time by anybody who still has the screen open.
+   */
+  private async recordHandover(
+    tx: Prisma.TransactionClient,
+    params: {
+      orderId: string;
+      note: string | null;
+      cashToCollect: number | null;
+      deliveryCodeVerified: boolean;
+      now: Date;
+    },
+  ): Promise<void> {
+    const leg = await tx.delivery.findUnique({
+      where: { orderId: params.orderId },
+      select: { id: true, lastLatitude: true, lastLongitude: true },
+    });
+    // A pickup order handed over at the counter. There is no leg, and a delivery
+    // proof for a delivery that never happened would be a fiction.
+    if (leg === null) return;
+
+    await tx.delivery.update({
+      where: { id: leg.id },
+      data: {
+        deliveredAt: params.now,
+        verifiedAt: params.deliveryCodeVerified ? params.now : null,
+        proofLatitude: leg.lastLatitude,
+        proofLongitude: leg.lastLongitude,
+        recipientNote: params.note,
+        codCollectedAmount: params.cashToCollect,
+        verificationCode: null,
+      },
+    });
   }
 
   /**

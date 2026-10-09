@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { ERROR_CODES } from '../errors.js';
 import {
   canCustomerCancel,
+  collectsCashOnDelivery,
   hasPriceDrifted,
   initialPaymentStatus,
   requiresRefundOnCancel,
-  settlesOnDelivery,
 } from '../order-rules.js';
 import type { OrderStatus } from '../enums.js';
 
@@ -77,14 +77,14 @@ describe('payment lifecycle', () => {
     expect(initialPaymentStatus()).toBe('pending');
   });
 
-  it('settles cash at the door', () => {
-    expect(settlesOnDelivery('cod')).toBe(true);
+  it('expects notes to change hands at the door on a cash order', () => {
+    expect(collectsCashOnDelivery('cod')).toBe(true);
   });
 
-  it('does not invent a card payment the provider never confirmed', () => {
-    expect(settlesOnDelivery('card')).toBe(false);
-    expect(settlesOnDelivery('apple_pay')).toBe(false);
-    expect(settlesOnDelivery('stc_pay')).toBe(false);
+  it('expects no cash at the door on an order already paid through a provider', () => {
+    expect(collectsCashOnDelivery('card')).toBe(false);
+    expect(collectsCashOnDelivery('apple_pay')).toBe(false);
+    expect(collectsCashOnDelivery('stc_pay')).toBe(false);
   });
 
   it('refunds only money that was actually taken', () => {

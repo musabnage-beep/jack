@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { type DriverAvailability } from '../enums.js';
+import { DELIVERY_CODE_LENGTH } from '../delivery-verification.js';
 import { DRIVER_ORDER_ACTIONS } from '../order-state-machine.js';
 import { DRIVER_SHIFT_ACTIONS } from '../driver-rules.js';
 import { paginationQuerySchema } from './common.js';
@@ -92,8 +93,33 @@ export const driverOrderActionSchema = z.object({
   /** Required for mark_delivery_failed - the branch has to know what happened. */
   reason: z.string().trim().max(300).nullable().optional(),
   note: z.string().trim().max(300).nullable().optional(),
+  /**
+   * The code the customer read out. Required for `mark_delivered`.
+   *
+   * Shaped here so a submission that could not possibly be a code - a word, an
+   * empty field, eleven digits - is refused by the validation pipe without
+   * costing one of the five attempts the real code is protected by. Anything
+   * correctly shaped and wrong is a guess and is counted as one.
+   */
+  deliveryCode: z
+    .string()
+    .trim()
+    .regex(new RegExp(`^\\d{${String(DELIVERY_CODE_LENGTH)}}$`))
+    .optional(),
 });
 export type DriverOrderActionInput = z.infer<typeof driverOrderActionSchema>;
+
+/**
+ * What a driver learns by asking for a code to be sent again.
+ *
+ * Never the code. The driver is told when it stops being valid so their own app
+ * can stop offering a stale keypad, and the customer is told the code - those are
+ * two different audiences and this is the one that must not be given it.
+ */
+export type DeliveryCodeIssuedDto = {
+  orderId: string;
+  expiresAt: string;
+};
 
 /* --------------------------------- earnings -------------------------------- */
 

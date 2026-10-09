@@ -16,6 +16,7 @@ export { Badge } from './ui/badge';
 export { Button } from './ui/button';
 export { Card, CardHeader } from './ui/card';
 export { DeliveryMap } from './ui/delivery-map';
+export { DeliveryProof } from './ui/delivery-proof';
 export { DriverTracking } from './ui/driver-tracking';
 export { SelectField, TextAreaField, TextField } from './ui/field';
 export { FilterTabs } from './ui/filter-tabs';

@@ -20,6 +20,7 @@ import {
   type DriverEarningsQuery,
   type DriverOrderActionInput,
   type DriverOrderQuery,
+  type DeliveryCodeIssuedDto,
   type DriverProfileDto,
   type DriverShiftInput,
   type OrderDto,
@@ -27,6 +28,7 @@ import {
 } from '@jack/contracts';
 
 import { CurrentDriver, CurrentUser, Roles } from '../auth/decorators';
+import { DeliveryVerificationService } from '../orders/delivery-verification.service';
 import { DriverService } from './driver.service';
 import { IdempotencyService } from '../common/idempotency/idempotency.service';
 import { OrdersService } from '../orders/orders.service';
@@ -67,6 +69,7 @@ export class DriverController {
   constructor(
     private readonly drivers: DriverService,
     private readonly orders: OrdersService,
+    private readonly verification: DeliveryVerificationService,
     private readonly idempotency: IdempotencyService,
   ) {}
 
@@ -173,6 +176,32 @@ export class DriverController {
       await this.idempotency.release(claim.claimId);
       throw error;
     }
+  }
+
+  /**
+   * "Send them a new code."
+   *
+   * The driver's escape hatch for the doorstep that did not go to plan: the
+   * customer closed the app, or read it out wrong five times, or the lift took
+   * longer than the code lived. Without this a driver in that position has no
+   * move left except ringing the branch to close the order out for them, which
+   * would make the fallback the normal path and the code theatre.
+   *
+   * It answers the expiry and not the code. The driver's app needs to know how
+   * long to keep a keypad on screen; the one thing it must never learn is what
+   * to type into it. The code goes to the customer's own app, and the push that
+   * nudges them to open it does not carry it either.
+   *
+   * No idempotency key. A repeat is not harmful here - it is the cooldown's
+   * problem, and the cooldown is the defence that makes a four-digit code
+   * defensible at all.
+   */
+  @Post('orders/:orderId/delivery-code')
+  reissueDeliveryCode(
+    @CurrentDriver() driver: RequestDriver,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ): Promise<DeliveryCodeIssuedDto> {
+    return this.verification.reissue(driver, orderId);
   }
 
   /* -------------------------------- earnings ------------------------------- */

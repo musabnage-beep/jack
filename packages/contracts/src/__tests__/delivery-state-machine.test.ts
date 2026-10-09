@@ -285,11 +285,30 @@ describe('picking up, which splits by who is carrying it', () => {
 });
 
 describe('arriving', () => {
-  it('is a refinement of out-for-delivery, not a gate in front of delivered', () => {
-    // A driver who hands the bag over without tapping "arrived" has still
-    // delivered the order.
-    expect(resolve('out_for_delivery', 'mark_delivered', 'driver')).toMatchObject({ ok: true });
+  it('is now the gate in front of delivered, and used not to be', () => {
+    // This reverses what this table said before the delivery code existed, and
+    // the reason is the code rather than tidiness. The code is issued when the
+    // driver reports arriving; a driver who could close the order straight off
+    // the road would be closing it before any code had been minted, which is to
+    // say with the one check that exists turned off.
     expect(resolve('arrived', 'mark_delivered', 'driver')).toMatchObject({ ok: true });
+    expect(resolve('out_for_delivery', 'mark_delivered', 'driver')).toMatchObject({ ok: false });
+  });
+
+  it('names the status in the refusal, because the action itself is theirs', () => {
+    // The step stays open to the branch out of `out_for_delivery`, so a driver
+    // asking for it there is refused as the wrong actor for that rule. The
+    // message has to say which status it means: "a driver may not deliver" is
+    // false, and would send them looking for a permission problem instead of
+    // the arrival tap they skipped.
+    const outcome = resolve('out_for_delivery', 'mark_delivered', 'driver');
+    expect(outcome).toMatchObject({ ok: false, code: 'FORBIDDEN_ACTOR' });
+    expect(outcome.ok === false && outcome.message).toContain('out_for_delivery');
+  });
+
+  it('mints a code the driver must then be told, rather than one they hold', () => {
+    const outcome = resolve('arrived', 'mark_delivered', 'driver');
+    expect(outcome.ok === true && outcome.rule.requiresDeliveryCode).toBe(true);
   });
 
   it('earns the customer no new milestone, because the handover is the milestone', () => {
@@ -441,16 +460,23 @@ describe('the dashboard\u2019s buttons', () => {
     expect(forward).toEqual([expected]);
   });
 
-  it('is the one state with two ways forward, and the app narrows it', () => {
-    // `arrived` is a refinement rather than a gate, so the table has to accept
-    // a handover straight from the road. The driver app offers only the first
-    // of these; see `Order.nextAction`. Widening the *table* here would be
-    // wrong, and narrowing it would strand a driver who never tapped "arrived".
+  it('leaves a driver on the road one way forward too, and it is arriving', () => {
+    // There is no longer a state from which a driver has a choice. The app does
+    // not have to narrow anything, which is the point: a shortcut the table does
+    // not offer is a shortcut no build of the app can take, including an old one.
     expect(
       availableActions('out_for_delivery', 'driver').filter(
         (action) => action !== 'mark_delivery_failed',
       ),
-    ).toEqual(['mark_arrived', 'mark_delivered']);
+    ).toEqual(['mark_arrived']);
+  });
+
+  it('still lets the branch close out a delivery straight off the road', () => {
+    // The fallback that the driver lost. A phone in a canal, a rider who has
+    // gone home, a customer on the phone to the shop confirming they got it -
+    // somebody has to be able to finish the order, and that somebody is staff,
+    // on the record, with `verifiedAt` left null to say nobody was witnessed.
+    expect(availableActions('out_for_delivery', 'employee')).toContain('mark_delivered');
   });
 });
 

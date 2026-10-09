@@ -4,6 +4,7 @@ export * from './order-state-machine.js';
 export * from './catalog-rules.js';
 export * from './coupon-rules.js';
 export * from './order-rules.js';
+export * from './delivery-verification.js';
 export * from './payment-rules.js';
 export * from './driver-rules.js';
 export * from './assignment-rules.js';

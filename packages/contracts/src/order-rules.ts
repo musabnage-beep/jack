@@ -77,13 +77,22 @@ export function initialPaymentStatus(): PaymentStatus {
 }
 
 /**
- * Whether handing the goods over settles the bill.
+ * Whether the driver takes money at the door.
  *
- * Only for cash: the employee has the money in their hand at that moment. A card
- * order that reaches the door unpaid stays unpaid, because marking it settled
- * here would invent a payment the provider never confirmed.
+ * Only for cash. A card order was settled by the provider before anyone set off,
+ * so there is nothing to collect and asking would be asking twice.
+ *
+ * This answers what the driver does, and deliberately not what the order's
+ * payment status becomes. It used to be called `settlesOnDelivery` and it used to
+ * flip a cash order to `paid` at the `delivered` transition, which quietly made
+ * two different facts into one: that the customer handed over notes, and that the
+ * business has the money. Those come apart constantly - the driver who is robbed,
+ * the driver who goes home with the float still in their jacket, the branch whose
+ * till is short at midnight - and a system that cannot tell them apart has no
+ * honest answer for any of them. Cash collected is recorded on the delivery leg;
+ * `paymentStatus` moves when the branch reconciles.
  */
-export function settlesOnDelivery(method: PaymentMethod): boolean {
+export function collectsCashOnDelivery(method: PaymentMethod): boolean {
   return isOfflinePaymentMethod(method);
 }
 

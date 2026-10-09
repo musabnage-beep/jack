@@ -4,6 +4,7 @@ import { CartModule } from '../cart/cart.module';
 import { CheckoutService } from './checkout.service';
 import { CouriersController } from './couriers.controller';
 import { CouriersService } from './couriers.service';
+import { DeliveryVerificationService } from './delivery-verification.service';
 import { InventoryModule } from '../inventory/inventory.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OrdersController } from './orders.controller';
@@ -29,7 +30,7 @@ import { TrackingModule } from '../tracking/tracking.module';
 @Module({
   imports: [CartModule, InventoryModule, NotificationsModule, TrackingModule],
   controllers: [OrdersManageController, OrdersController, CouriersController],
-  providers: [OrdersService, CheckoutService, CouriersService],
-  exports: [OrdersService, CheckoutService],
+  providers: [OrdersService, CheckoutService, CouriersService, DeliveryVerificationService],
+  exports: [OrdersService, CheckoutService, DeliveryVerificationService],
 })
 export class OrdersModule {}

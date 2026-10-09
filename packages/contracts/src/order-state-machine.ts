@@ -18,6 +18,13 @@
  * where a particular person is standing, and a counter that could make it on their
  * behalf would be recording its own guess as the driver's word.
  *
+ * The last of those five carries one condition the others do not. `delivered` is
+ * where the order stops, so a driver reaches it out of `arrived` and only with the
+ * code the customer is holding - see `delivery-verification.ts` for why the only
+ * witness to a handover is the person receiving it. Branch staff keep a plain rule
+ * with no code, because the deliveries that need closing out by the counter are
+ * exactly the ones no phone was able to report.
+ *
  * Being listed here is necessary but not sufficient. `actors` answers "may this kind
  * of actor ever do this?"; it says nothing about *which* order, and the driver
  * endpoints match the order to the signed-in driver before they ever get here.
@@ -71,8 +78,15 @@ export type TransitionRule = {
   actors: readonly OrderActor[];
   /** True when the transition must release reserved stock in the same transaction. */
   restocks?: boolean;
-  /** True when a COD order becomes `paid` at this point. */
-  settlesCod?: boolean;
+  /**
+   * True when the transition is granted by the customer's own delivery code and
+   * refused without it.
+   *
+   * On the rule rather than the action, because one action carries both the
+   * driver's rule and the branch's fallback and only the first has a customer
+   * standing in front of it. A client must not read this off the action name.
+   */
+  requiresDeliveryCode?: boolean;
   /**
    * True when the courier currently on the delivery stops being responsible for
    * it. Declining and reassigning release just as delivering does; the driver is
@@ -232,16 +246,53 @@ export const TRANSITIONS: readonly TransitionRule[] = [
     actors: STORE_STAFF_AND_DRIVER,
   },
   /**
-   * `arrived` is a refinement of `out_for_delivery`, not a gate in front of it.
-   * A driver who hands the bag over on the doorstep without first tapping
-   * "arrived" has still delivered the order.
+   * The handover, as the driver reports it: out of `arrived` only, and only with
+   * the customer's own code.
+   *
+   * `arrived` used to be a refinement of `out_for_delivery` rather than a gate in
+   * front of it, on the reasoning that a driver who hands the bag over without
+   * first tapping "arrived" has still delivered the order. That is true about the
+   * world and was the wrong rule for the database. Reporting arrival is what
+   * issues the code, so a driver who skips it is a driver with nothing to be
+   * checked against, and a step that can be skipped is a check that can be
+   * skipped. The tap costs a second and it is the second that buys the witness.
+   *
+   * There is no `settlesCod` here and there is no equivalent. Handing over a bag
+   * and settling a bill are two events, they can fail independently, and a system
+   * that performs the second one because the first happened has no way to
+   * represent the driver who delivered the order and then lost the cash. What the
+   * delivery records is the amount of cash the driver took; whether the branch
+   * has since received it is the branch's own reconciliation and not this
+   * transition's business.
+   */
+  {
+    action: 'mark_delivered',
+    from: ['arrived'],
+    to: 'delivered',
+    actors: DRIVER_ONLY,
+    requiresDeliveryCode: true,
+    releasesCourier: true,
+  },
+  /**
+   * The same handover, closed out by the branch.
+   *
+   * Keeps the wider `from` and asks for no code, because this is the rule for
+   * every delivery the driver's phone could not report: the external rider with
+   * no app, the handset that died on the stairs, the order a manager is clearing
+   * at the end of the night. Narrowing it would not make a delivery more
+   * verifiable, it would make an unverifiable delivery unrecordable - and a
+   * branch that cannot close an order out will close it out by inventing one it
+   * can.
+   *
+   * That this is a weaker check than the driver's is visible rather than hidden:
+   * the status event names the member of staff who used it, so "delivered by the
+   * counter without a code" is a sentence the audit trail can say out loud.
    */
   {
     action: 'mark_delivered',
     from: ['out_for_delivery', 'arrived'],
     to: 'delivered',
-    actors: STORE_STAFF_AND_DRIVER,
-    settlesCod: true,
+    actors: STORE_STAFF,
     releasesCourier: true,
   },
   {
@@ -450,7 +501,11 @@ export function resolveTransition(params: {
     return {
       ok: false,
       code: 'FORBIDDEN_ACTOR',
-      message: `Actor "${actor}" may not perform "${action}"`,
+      // The status is named because one action may be legal for this actor from
+      // somewhere else: a driver may deliver, but only out of `arrived`, and
+      // "you may not deliver" would send them looking for a permission problem
+      // instead of the arrival tap they skipped.
+      message: `Actor "${actor}" may not perform "${action}" on an order in status "${current}"`,
     };
   }
 

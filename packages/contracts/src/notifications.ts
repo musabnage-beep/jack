@@ -31,6 +31,10 @@ export const NOTIFICATION_TYPES = [
   'order_reassigned',
   /** The branch cancelled an order the driver was holding. */
   'order_cancelled',
+  /** Sent to the customer: the driver is outside and there is a code to read out. */
+  'driver_arrived',
+  /** Sent to the customer: the order has been handed over. */
+  'order_delivered',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -143,4 +147,62 @@ export function assignmentNotification(input: AssignmentNotificationInput): Noti
  */
 export function assignmentDedupeKey(orderId: string, courierId: string): string {
   return `order_assigned:${orderId}:${courierId}`;
+}
+
+/**
+ * The customer's "he's outside" push.
+ *
+ * The code is not in it, and that is the whole design of this message. A
+ * notification renders on a locked handset to whoever is holding it, which is the
+ * least private surface the product has; a delivery code on a lock screen is a
+ * delivery code readable by the person who picked the phone up off the table, and
+ * the one thing the code is for is proving that the customer was there. So this
+ * says come and look, and the code lives behind the lock on the order screen the
+ * customer then opens.
+ *
+ * Timestamped by the arrival, so a driver who arrives, gives up, and is sent back
+ * out buzzes the customer again - unlike an assignment, where a second buzz about
+ * the same order is noise. Here the second buzz is the point.
+ */
+export function driverArrivedNotification(input: {
+  orderId: string;
+  orderNumber: string;
+  arrivedAt: Date;
+}): NotificationPayload {
+  return {
+    type: 'driver_arrived',
+    titleAr: 'المندوب عند بابك',
+    bodyAr: `طلب ${input.orderNumber} • افتح التطبيق لرؤية رمز التسليم`,
+    data: {
+      type: 'driver_arrived',
+      orderId: input.orderId,
+      orderNumber: input.orderNumber,
+      screen: 'order',
+    },
+    dedupeKey: `driver_arrived:${input.orderId}:${input.arrivedAt.toISOString()}`,
+  };
+}
+
+/**
+ * The customer's receipt.
+ *
+ * Keyed on the order alone: an order is delivered once, and a second one of these
+ * would mean something has gone wrong that a push cannot fix.
+ */
+export function orderDeliveredNotification(input: {
+  orderId: string;
+  orderNumber: string;
+}): NotificationPayload {
+  return {
+    type: 'order_delivered',
+    titleAr: 'تم تسليم طلبك بنجاح',
+    bodyAr: `طلب ${input.orderNumber}`,
+    data: {
+      type: 'order_delivered',
+      orderId: input.orderId,
+      orderNumber: input.orderNumber,
+      screen: 'order',
+    },
+    dedupeKey: `order_delivered:${input.orderId}`,
+  };
 }

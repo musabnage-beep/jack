@@ -48,6 +48,11 @@ class OrdersRepository {
   /// has to know what happened before it can decide whether to send the order
   /// out again.
   ///
+  /// [deliveryCode] is required for [DriverOrderAction.markDelivered] and is the
+  /// four digits the customer read out at the door. The app never knows it until
+  /// it is spoken; it is not in the order, not in the push, and not anywhere on
+  /// this device.
+  ///
   /// [idempotencyKey] identifies the driver's *tap*, not this call, and the
   /// caller is expected to hand the same one back when it retries. The server
   /// already recognises a repeat from the order's own status; what the key adds
@@ -59,6 +64,7 @@ class OrdersRepository {
     required String idempotencyKey,
     String? reason,
     String? note,
+    String? deliveryCode,
   }) async => Order.fromJson(
     asObject(
       await _api.post(
@@ -68,8 +74,26 @@ class OrdersRepository {
           'action': action.wire,
           'reason': ?reason,
           'note': ?note,
+          'deliveryCode': ?deliveryCode,
         },
       ),
     ),
   );
+
+  /// Asks the server to put a fresh code on the customer's screen.
+  ///
+  /// Answers the moment it expires and nothing else. There is no shape of this
+  /// response that contains the code: the driver's own app is the one place it
+  /// must not be, because an app that can read it is an app that can fill the
+  /// keypad in for itself.
+  ///
+  /// The server refuses this inside a cooldown, which is what keeps four digits
+  /// from being guessable by asking for new ones. The caller surfaces that
+  /// refusal rather than retrying it.
+  Future<DateTime> reissueDeliveryCode(String orderId) async {
+    final Map<String, Object?> json = asObject(
+      await _api.post('/driver/orders/$orderId/delivery-code'),
+    );
+    return json.dateTime('expiresAt');
+  }
 }

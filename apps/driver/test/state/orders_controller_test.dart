@@ -29,6 +29,9 @@ class _Server {
   /// Set to refuse the next action with this response instead of advancing.
   http.Response? refusal;
 
+  /// Set to refuse the next request for a fresh code - usually the cooldown.
+  http.Response? codeRefusal;
+
   /// Set to fail the next action at the transport, before it ever arrives.
   bool offline = false;
 
@@ -36,6 +39,16 @@ class _Server {
   Completer<void>? hold;
 
   final List<http.Request> actions = <http.Request>[];
+
+  /// Requests for a fresh code on the customer's screen.
+  final List<http.Request> reissues = <http.Request>[];
+
+  /// The code the imaginary customer is reading off their imaginary screen.
+  ///
+  /// The app never learns it - that is the point of the whole feature - so a
+  /// test that wants to submit the right one has to be told it the same way the
+  /// driver is: out of band.
+  String issued = '4071';
 
   /// The server's own transition table, for the driver's rows only.
   static const Map<String, String> _advances = <String, String>{
@@ -59,6 +72,15 @@ class _Server {
   List<String?> get sentKeys =>
       actions.map((http.Request r) => r.headers['idempotency-key']).toList();
 
+  /// The code submitted with each action, mostly null.
+  List<String?> get sentCodes => actions
+      .map(
+        (http.Request r) =>
+            (jsonDecode(r.body) as Map<String, Object?>)['deliveryCode']
+                as String?,
+      )
+      .toList();
+
   http.Client get client => MockClient((http.Request request) async {
     if (request.url.path.endsWith('/auth/refresh')) {
       // The refresh token is as dead as the access token it was sent to
@@ -67,6 +89,22 @@ class _Server {
     }
     if (request.method != 'POST') {
       return _ok(pageJson(<Map<String, Object?>>[orderJson(status: status)]));
+    }
+
+    if (request.url.path.endsWith('/delivery-code')) {
+      reissues.add(request);
+      final http.Response? refused = codeRefusal;
+      if (refused != null) {
+        codeRefusal = null;
+        return refused;
+      }
+      // Every reissue is a different code, and every previous one is dead. The
+      // app must not be able to carry a guess across that line.
+      issued = issued == '4071' ? '8265' : '4071';
+      return _ok(<String, Object?>{
+        'orderId': 'ord_1',
+        'expiresAt': DateTime.utc(2026, 3, 14, 10).toIso8601String(),
+      });
     }
 
     actions.add(request);
@@ -81,8 +119,21 @@ class _Server {
       return refused;
     }
 
-    final String action =
-        (jsonDecode(request.body) as Map<String, Object?>)['action']! as String;
+    final Map<String, Object?> body =
+        jsonDecode(request.body) as Map<String, Object?>;
+    final String action = body['action']! as String;
+
+    // The gate, where the real server has it. A `mark_delivered` carrying the
+    // wrong code - or no code at all - is refused here, so a test cannot walk
+    // the leg to its end by accident and call that a passing delivery.
+    if (action == 'mark_delivered' && body['deliveryCode'] != issued) {
+      return _error(
+        400,
+        ErrorCodes.otpInvalid,
+        'الرمز غير صحيح. تأكد من العميل وأعد الإدخال.',
+      );
+    }
+
     status = _advances[action]!;
     return _ok(orderJson(status: status));
   });
@@ -149,7 +200,16 @@ void main() {
         final Order order = only(controller);
         final DriverOrderAction? next = order.nextAction;
         if (next == null) break;
-        await controller.report(order, next);
+        // The last step is the only one that needs anything said at the door,
+        // and it is said out of band: the code comes from the customer, not from
+        // anything this app is holding.
+        await controller.report(
+          order,
+          next,
+          deliveryCode: next == DriverOrderAction.markDelivered
+              ? server.issued
+              : null,
+        );
         walked.add(only(controller).status);
       }
 
@@ -181,6 +241,199 @@ void main() {
       );
 
       expect(only(controller).nextAction, DriverOrderAction.markAtStore);
+    });
+  });
+
+  /// The code the customer reads out, from the one app that must never hold it.
+  ///
+  /// Everything here is about the app not knowing the answer. It submits what it
+  /// was typed, it reports what it was told, and it never retries a guess on its
+  /// own - because a retried guess spends one of five attempts on a decision the
+  /// driver did not make.
+  group('the delivery code', () {
+    test('travels with the step, and only with that step', () async {
+      final (OrdersController controller, _Server server) = await boot(
+        status: 'arrived',
+      );
+
+      await controller.report(
+        only(controller),
+        DriverOrderAction.markDelivered,
+        deliveryCode: server.issued,
+      );
+
+      expect(only(controller).status, OrderStatus.delivered);
+      expect(server.sentCodes, <String?>[server.issued]);
+    });
+
+    test('is not invented when the driver has not typed one', () async {
+      // The field is absent rather than empty. An empty string is a submission
+      // and would spend an attempt; absence is the app saying nothing.
+      final (OrdersController controller, _Server server) = await boot(
+        status: 'arrived',
+      );
+
+      await controller.report(only(controller), DriverOrderAction.markArrived);
+
+      expect(server.sentCodes, <String?>[null]);
+    });
+
+    test('a wrong code leaves the order exactly where it was', () async {
+      final (OrdersController controller, _Server server) = await boot(
+        status: 'arrived',
+      );
+
+      final Order? updated = await controller.report(
+        only(controller),
+        DriverOrderAction.markDelivered,
+        deliveryCode: '9999',
+      );
+
+      expect(updated, isNull);
+      expect(controller.actionError?.code, ErrorCodes.otpInvalid);
+      expect(only(controller).status, OrderStatus.arrived);
+    });
+
+    test('a second guess is a second tap, with its own key', () async {
+      // The hazard this exists for: an idempotency key keyed on the action alone
+      // would have the server answer the corrected code with the typo's
+      // refusal, leaving a driver who misheard a digit stuck on it forever.
+      final (OrdersController controller, _Server server) = await boot(
+        status: 'arrived',
+      );
+
+      await controller.report(
+        only(controller),
+        DriverOrderAction.markDelivered,
+        deliveryCode: '9999',
+      );
+      await controller.report(
+        only(controller),
+        DriverOrderAction.markDelivered,
+        deliveryCode: server.issued,
+      );
+
+      expect(server.sentKeys.first, isNot(server.sentKeys.last));
+      expect(only(controller).status, OrderStatus.delivered);
+    });
+
+    test('the same guess retried after a dead spot keeps its key', () async {
+      // A lost reply is not a second guess. Reusing the key is how the server
+      // gets to recognise one tap arriving twice and charge for it once.
+      final (OrdersController controller, _Server server) = await boot(
+        status: 'arrived',
+      );
+
+      server.offline = true;
+      await controller.report(
+        only(controller),
+        DriverOrderAction.markDelivered,
+        deliveryCode: server.issued,
+      );
+
+      server.offline = false;
+      await controller.report(
+        only(controller),
+        DriverOrderAction.markDelivered,
+        deliveryCode: server.issued,
+      );
+
+      expect(server.sentKeys.first, server.sentKeys.last);
+      expect(only(controller).status, OrderStatus.delivered);
+    });
+
+    test('asking for a new code says so and nothing more', () async {
+      final (OrdersController controller, _Server server) = await boot(
+        status: 'arrived',
+      );
+
+      final bool sent = await controller.resendDeliveryCode(only(controller));
+
+      expect(sent, isTrue);
+      expect(server.reissues, hasLength(1));
+      expect(controller.actionError, isNull);
+      // No order came back, so nothing on screen moved. The customer's phone is
+      // where the result of this lands.
+      expect(only(controller).status, OrderStatus.arrived);
+    });
+
+    test('a new code throws away every guess made at the old one', () async {
+      // Otherwise the first guess at the new code collides with the key of a
+      // guess at a code that no longer exists, and the driver is answered with
+      // a refusal about a dead secret.
+      final (OrdersController controller, _Server server) = await boot(
+        status: 'arrived',
+      );
+
+      await controller.report(
+        only(controller),
+        DriverOrderAction.markDelivered,
+        deliveryCode: '9999',
+      );
+      await controller.resendDeliveryCode(only(controller));
+      await controller.report(
+        only(controller),
+        DriverOrderAction.markDelivered,
+        deliveryCode: '9999',
+      );
+
+      expect(server.sentKeys.first, isNot(server.sentKeys.last));
+    });
+
+    test('the cooldown reaches the driver as the answer it is', () async {
+      // "Wait a minute" is the brute-force defence doing its job, not a fault.
+      // Swallowing it would have a driver hammering the button at a door.
+      final (OrdersController controller, _Server server) = await boot(
+        status: 'arrived',
+      );
+
+      server.codeRefusal = _error(
+        429,
+        ErrorCodes.rateLimitExceeded,
+        'تم إرسال رمز قبل قليل.',
+      );
+      final bool sent = await controller.resendDeliveryCode(only(controller));
+
+      expect(sent, isFalse);
+      expect(controller.actionError?.code, ErrorCodes.rateLimitExceeded);
+    });
+
+    test('a resend refused before arriving is refused, not retried', () async {
+      final (OrdersController controller, _Server server) = await boot(
+        status: 'out_for_delivery',
+      );
+
+      server.codeRefusal = _error(
+        409,
+        ErrorCodes.illegalStatusTransition,
+        'سجّل وصولك إلى العميل أولاً.',
+      );
+      final bool sent = await controller.resendDeliveryCode(only(controller));
+
+      expect(sent, isFalse);
+      expect(server.reissues, hasLength(1));
+    });
+
+    test('a resend while a step is in flight is ignored', () async {
+      // One request at a time, the same rule the action bar lives by. A resend
+      // racing a delivery would be two answers to the same doorstep.
+      final (OrdersController controller, _Server server) = await boot(
+        status: 'arrived',
+      );
+      server.hold = Completer<void>();
+
+      final Future<Order?> delivering = controller.report(
+        only(controller),
+        DriverOrderAction.markDelivered,
+        deliveryCode: server.issued,
+      );
+      final bool sent = await controller.resendDeliveryCode(only(controller));
+
+      server.hold!.complete();
+      await delivering;
+
+      expect(sent, isFalse);
+      expect(server.reissues, isEmpty);
     });
   });
 

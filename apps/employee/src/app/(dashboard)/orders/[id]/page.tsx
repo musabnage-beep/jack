@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { Badge } from '@jack/web-kit';
 import { rethrowAsNotFound } from '@jack/web-kit';
 import { Card, CardHeader } from '@jack/web-kit';
-import { DriverTracking, OrderActions, OrderTimeline } from '@jack/web-kit';
+import { DeliveryProof, DriverTracking, OrderActions, OrderTimeline } from '@jack/web-kit';
 import { isTrackingActive } from '@jack/contracts';
 import { mapsBrowserKey } from '@jack/web-kit/server';
 import { runOrderAction } from '../actions';
@@ -192,6 +192,12 @@ export default async function OrderPage({
               />
             </Card>
           )}
+
+          {/* Draws itself away to nothing until there is a handover to describe,
+              which is why it sits here unguarded. It replaces the tracking card
+              in practice: one is the order on the road, the other is the order
+              arrived, and they are never both true. */}
+          <DeliveryProof order={order} />
 
           <Card>
             <CardHeader title="سجل الحالة" />
