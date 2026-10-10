@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   CodCollectionDto,
   CollectionQuery,
+  DeliveryIssueDto,
+  DeliveryIssueQuery,
   DriverEarningsSummaryDto,
   DriverOrderActionInput,
   OrderDto,
@@ -10,6 +12,7 @@ import type {
 
 import { AppException } from '../../common/errors/app.exception';
 import { DriverController } from '../driver.controller';
+import type { DeliveryIssuesService } from '../../orders/delivery-issues.service';
 import type { DeliveryVerificationService } from '../../orders/delivery-verification.service';
 import type { DriverService } from '../driver.service';
 import type { FinanceService } from '../../finance/finance.service';
@@ -42,15 +45,18 @@ function build() {
     listSettlementsForDriver: vi.fn(),
   };
 
+  const issues = { report: vi.fn(), listForDriver: vi.fn() };
+
   const controller = new DriverController(
     {} as DriverService,
     orders as unknown as OrdersService,
     verification as unknown as DeliveryVerificationService,
+    issues as unknown as DeliveryIssuesService,
     finance as unknown as FinanceService,
     idempotency as unknown as IdempotencyService,
   );
 
-  return { controller, orders, verification, finance, idempotency };
+  return { controller, orders, verification, issues, finance, idempotency };
 }
 
 /**
@@ -216,6 +222,61 @@ describe('asking for a fresh delivery code', () => {
     verification.reissue.mockRejectedValue(refusal);
 
     await expect(controller.reissueDeliveryCode(driver, ORDER_ID)).rejects.toBe(refusal);
+  });
+});
+
+/**
+ * Reporting a problem.
+ *
+ * The brief is explicit that a report must not cancel an order, and the
+ * strongest statement of that at this layer is what the route is *not* wired
+ * to: `OrdersService` is in this controller and the issue routes never touch
+ * it.
+ */
+describe('a driver reporting a delivery problem', () => {
+  const issue = { id: 'issue-1' } as DeliveryIssueDto;
+
+  it('names the session driver and the order from the path, and nothing else', async () => {
+    const { controller, issues } = build();
+    issues.report.mockResolvedValue(issue);
+
+    await expect(
+      controller.reportIssue(driver, ORDER_ID, { type: 'customer_unreachable' }),
+    ).resolves.toBe(issue);
+
+    expect(issues.report).toHaveBeenCalledWith(driver, ORDER_ID, {
+      type: 'customer_unreachable',
+    });
+  });
+
+  it('does not advance or cancel the order it describes', async () => {
+    // The whole point of the feature. A driver stuck at a door reports it and
+    // is still holding the delivery afterwards.
+    const { controller, issues, orders } = build();
+    issues.report.mockResolvedValue(issue);
+
+    await controller.reportIssue(driver, ORDER_ID, {
+      type: 'delivery_attempt_failed',
+      note: 'لا يوجد أحد في الشقة',
+    });
+
+    expect(orders.actAsDriver).not.toHaveBeenCalled();
+  });
+
+  it('reads back only this driver\u2019s reports, whoever the query names', async () => {
+    const { controller, issues } = build();
+    const page = {} as Paginated<DeliveryIssueDto>;
+    issues.listForDriver.mockResolvedValue(page);
+
+    const forged = {
+      page: 1,
+      limit: 20,
+      courierId: '99999999-9999-4999-8999-999999999999',
+    } as DeliveryIssueQuery;
+
+    await expect(controller.listIssues(driver, forged)).resolves.toBe(page);
+
+    expect(issues.listForDriver).toHaveBeenCalledWith(driver, forged);
   });
 });
 

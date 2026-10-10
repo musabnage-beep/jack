@@ -12,7 +12,7 @@
 import 'dotenv/config';
 
 import * as argon2 from 'argon2';
-import { PrismaClient, type Prisma } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { sarToHalalas } from '@jack/contracts';
 
 const prisma = new PrismaClient();
@@ -39,7 +39,7 @@ async function hash(password: string): Promise<string> {
 
 const SETTINGS: Array<{
   key: string;
-  value: Prisma.InputJsonValue;
+  value: Prisma.InputJsonValue | typeof Prisma.JsonNull;
   description: string;
   isPublic: boolean;
 }> = [
@@ -67,16 +67,37 @@ const SETTINGS: Array<{
     description: 'How long a customer may cancel after placing an order.',
     isPublic: true,
   },
+  // Support channels, seeded empty on purpose.
+  //
+  // These used to be seeded with `+966920000000` and `support@jackmarket.sa`,
+  // and both were fiction. Every app renders only the channels that came back
+  // non-null, so an unconfigured store now shows "لا توجد قناة دعم مُعدّة" and a
+  // driver with a problem phones their branch - which is true and works. A
+  // plausible-looking placeholder is worse than an empty row in exactly the way
+  // that matters: it sends somebody who needs help to wait for an answer from a
+  // number that rings nowhere.
   {
     key: 'support.phone',
-    value: '+966920000000',
-    description: 'Support number shown in the app.',
+    value: Prisma.JsonNull,
+    description: 'Support number in E.164. Null hides the call button.',
+    isPublic: true,
+  },
+  {
+    key: 'support.whatsapp',
+    value: Prisma.JsonNull,
+    description: 'WhatsApp number in international form. Null hides the chat button.',
     isPublic: true,
   },
   {
     key: 'support.email',
-    value: 'support@jackmarket.sa',
-    description: 'Support inbox shown in the app.',
+    value: Prisma.JsonNull,
+    description: 'Support inbox. Null hides the email button.',
+    isPublic: true,
+  },
+  {
+    key: 'support.hours_ar',
+    value: Prisma.JsonNull,
+    description: 'Support hours as Arabic free text. Null hides the line.',
     isPublic: true,
   },
   {

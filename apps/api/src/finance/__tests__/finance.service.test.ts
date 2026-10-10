@@ -4,6 +4,7 @@ import type { CollectionQuery, SettlementQuery } from '@jack/contracts';
 
 import { AppException } from '../../common/errors/app.exception';
 import { FinanceService } from '../finance.service';
+import type { NotificationsService } from '../../notifications/notifications.service';
 import type { PrismaService } from '../../common/prisma/prisma.service';
 import type { RequestDriver, RequestUser } from '../../auth/auth.types';
 import type { SettingsService } from '../../settings/settings.service';
@@ -59,19 +60,24 @@ function build(overrides: Record<string, unknown> = {}) {
       count: vi.fn().mockResolvedValue(0),
       groupBy: vi.fn().mockResolvedValue([]),
     },
-    courier: { findMany: vi.fn().mockResolvedValue([{ id: COURIER, name: 'Sami' }]) },
+    courier: {
+      findMany: vi.fn().mockResolvedValue([{ id: COURIER, name: 'Sami' }]),
+      findUnique: vi.fn().mockResolvedValue({ userId: 'user-driver' }),
+    },
     $transaction: vi.fn(async (run: (client: typeof tx) => Promise<unknown>) => run(tx)),
     ...overrides,
   };
 
   const settings = { driverCompensation: vi.fn().mockResolvedValue(compensation) };
+  const notifications = { notify: vi.fn().mockResolvedValue(true) };
 
   const service = new FinanceService(
     prisma as unknown as PrismaService,
     settings as unknown as SettingsService,
+    notifications as unknown as NotificationsService,
   );
 
-  return { service, prisma, settings, tx };
+  return { service, prisma, settings, notifications, tx };
 }
 
 function settlementRow() {

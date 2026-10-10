@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   EARNINGS_PERIODS,
   ERROR_CODES,
+  cashSettledNotification,
   earningsRanges,
   evaluateSettlement,
   isOutstandingCollection,
@@ -24,6 +25,7 @@ import type {
 import type { CodCollectionStatus, Prisma } from '@prisma/client';
 
 import { AppException } from '../common/errors/app.exception';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
 import { assertBranchAccess, resolveBranchId } from '../auth/branch-scope';
@@ -67,6 +69,7 @@ export class FinanceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /* --------------------------- the driver's own money --------------------------- */
@@ -366,7 +369,48 @@ export class FinanceService {
       return settlement.id;
     });
 
-    return this.findSettlement(settlementId);
+    const settled = await this.findSettlement(settlementId);
+
+    // After the commit, never inside it. A driver told their cash was taken in
+    // by a transaction that then rolled back is still carrying it, and still
+    // owes it - and the one record they would have of the handover says
+    // otherwise.
+    await this.notifyDriverOfSettlement(settled);
+
+    return settled;
+  }
+
+  /**
+   * The receipt, on the driver's phone.
+   *
+   * A settlement is the moment a driver stops owing money, and until this
+   * existed the only trace of it was a figure that quietly dropped off their
+   * home screen. That is the kind of change somebody notices a week later and
+   * cannot reconstruct. The notification is the timestamped record in their own
+   * pocket: this much, this many collections, tonight.
+   *
+   * Best effort by construction. `notify` neither throws nor waits on delivery,
+   * so an employee counting a till never sees an error about a push, and the
+   * figure it describes is already on the earnings screen regardless.
+   *
+   * An external courier has no account and hears nothing. They were handed a
+   * paper receipt, which is the system they are actually in.
+   */
+  private async notifyDriverOfSettlement(settlement: CashSettlementDto): Promise<void> {
+    const courier = await this.prisma.courier.findUnique({
+      where: { id: settlement.courierId },
+      select: { userId: true },
+    });
+    if (courier?.userId == null) return;
+
+    await this.notifications.notify(
+      courier.userId,
+      cashSettledNotification({
+        settlementId: settlement.id,
+        amount: settlement.totalAmount,
+        collectionCount: settlement.collectionCount,
+      }),
+    );
   }
 
   /**

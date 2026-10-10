@@ -7,6 +7,13 @@ gradle-wrapper.jar
 GeneratedPluginRegistrant.java
 .cxx/
 
+# The Firebase project this build pushes through. Not a secret - it ships inside
+# every APK - but it names one specific project, and a fork that inherited ours
+# would register its drivers' handsets against our sender id. `build.gradle.kts`
+# applies the google-services plugin only when this file is present, so a
+# checkout without it still builds and runs, with push switched off.
+app/google-services.json
+
 # Remember to never publicly share your keystore.
 # See https://flutter.dev/to/reference-keystore
 key.properties

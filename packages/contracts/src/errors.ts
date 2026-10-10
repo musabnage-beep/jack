@@ -96,6 +96,18 @@ export const ERROR_CODES = {
   /** The driver has already accepted or declined this assignment. */
   ASSIGNMENT_ALREADY_ANSWERED: 'ASSIGNMENT_ALREADY_ANSWERED',
 
+  // delivery issues
+  /**
+   * The report has already been answered, so there is nothing left to do to it.
+   *
+   * Almost always two people at one dispatch screen, or one person double-tapping
+   * "تم الحل". Distinct from a validation failure: the request was well formed and
+   * the issue is real, it is simply already closed - and reopening it to apply a
+   * second resolution would overwrite the first employee's words with the second
+   * employee's, leaving no record that the first ever answered.
+   */
+  DELIVERY_ISSUE_ALREADY_HANDLED: 'DELIVERY_ISSUE_ALREADY_HANDLED',
+
   // idempotency & concurrency
   IDEMPOTENCY_KEY_REQUIRED: 'IDEMPOTENCY_KEY_REQUIRED',
   IDEMPOTENCY_KEY_CONFLICT: 'IDEMPOTENCY_KEY_CONFLICT',

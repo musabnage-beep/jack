@@ -6,6 +6,7 @@ import {
 import type {
   CodCollectionStatus,
   CourierDto,
+  DeliveryIssueStatus,
   DiscountType,
   FulfillmentType,
   InventoryMovementReason,
@@ -147,6 +148,30 @@ export const COD_COLLECTION_STATUS_TONE: Record<
   collected: 'warning',
   settled: 'success',
   voided: 'neutral',
+};
+
+/**
+ * The tone a driver's report carries on screen.
+ *
+ * No wording here, deliberately: `DELIVERY_ISSUE_STATUS_LABELS_AR` and
+ * `DELIVERY_ISSUE_TYPE_LABELS_AR` live in `@jack/contracts` because the driver
+ * app prints the same seven sentences, and a report that reads "العميل لا يرد"
+ * to the driver and something else to the dispatcher they are on the phone to
+ * is the one discrepancy this feature cannot afford.
+ *
+ * `open` is a warning because an unread report is a driver standing still.
+ * `acknowledged` is info and not warning: somebody has it, and a board that
+ * keeps shouting about work already in hand teaches an employee to stop looking.
+ * Nothing here is an error - a driver who reported a problem did the right
+ * thing, and a red row would read as a reprimand for having said so.
+ */
+export const DELIVERY_ISSUE_STATUS_TONE: Record<
+  DeliveryIssueStatus,
+  'neutral' | 'info' | 'success' | 'warning'
+> = {
+  open: 'warning',
+  acknowledged: 'info',
+  resolved: 'success',
 };
 
 export const MOVEMENT_REASON_LABELS: Record<InventoryMovementReason, string> = {

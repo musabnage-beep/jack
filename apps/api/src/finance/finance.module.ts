@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { FinanceController } from './finance.controller';
 import { FinanceService } from './finance.service';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 /**
  * Cash collection, settlement and the figures drawn from them.
@@ -16,8 +17,14 @@ import { FinanceService } from './finance.service';
  *
  * `FinanceService` is exported because the Driver App's controller serves a
  * driver's own earnings from it. Same service, same SQL, narrower scope.
+ *
+ * `NotificationsModule` is imported for one message: the receipt a driver gets
+ * when a branch signs for their cash. That is the moment their debt goes to
+ * zero, and it is the only event in this module that happens *to* somebody who
+ * is not in the room.
  */
 @Module({
+  imports: [NotificationsModule],
   controllers: [FinanceController],
   providers: [FinanceService],
   exports: [FinanceService],

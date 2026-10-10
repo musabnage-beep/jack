@@ -13,15 +13,19 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
   collectionQuerySchema,
+  deliveryIssueQuerySchema,
   driverEarningsQuerySchema,
   driverOrderActionSchema,
   driverOrderQuerySchema,
   driverShiftSchema,
   earningsSummaryQuerySchema,
+  reportDeliveryIssueSchema,
   settlementQuerySchema,
   type CashSettlementDto,
   type CodCollectionDto,
   type CollectionQuery,
+  type DeliveryIssueDto,
+  type DeliveryIssueQuery,
   type DriverEarningsDto,
   type DriverEarningsQuery,
   type DriverEarningsSummaryDto,
@@ -33,10 +37,12 @@ import {
   type EarningsSummaryQuery,
   type OrderDto,
   type Paginated,
+  type ReportDeliveryIssueInput,
   type SettlementQuery,
 } from '@jack/contracts';
 
 import { CurrentDriver, CurrentUser, Roles } from '../auth/decorators';
+import { DeliveryIssuesService } from '../orders/delivery-issues.service';
 import { DeliveryVerificationService } from '../orders/delivery-verification.service';
 import { DriverService } from './driver.service';
 import { FinanceService } from '../finance/finance.service';
@@ -80,6 +86,7 @@ export class DriverController {
     private readonly drivers: DriverService,
     private readonly orders: OrdersService,
     private readonly verification: DeliveryVerificationService,
+    private readonly issues: DeliveryIssuesService,
     private readonly finance: FinanceService,
     private readonly idempotency: IdempotencyService,
   ) {}
@@ -213,6 +220,51 @@ export class DriverController {
     @Param('orderId', ParseUUIDPipe) orderId: string,
   ): Promise<DeliveryCodeIssuedDto> {
     return this.verification.reissue(driver, orderId);
+  }
+
+  /* --------------------------------- issues -------------------------------- */
+
+  /**
+   * "Something is wrong with this delivery."
+   *
+   * This route does not change the order, and that is the whole design rather
+   * than a limitation - see `DeliveryIssuesService`. A driver who reports
+   * "العميل لا يرد" is still holding the order and is still expected to be
+   * holding it a minute later; what they have done is put a line on a dispatch
+   * screen so a human can ring the customer while they wait.
+   *
+   * Declared above `GET issues` is unnecessary here - the paths do not overlap -
+   * but it is placed first because it is the route that matters: the read exists
+   * to show the driver that the report landed.
+   *
+   * No idempotency key, and unlike `POST actions` not even an optional one. The
+   * duplicate rule lives in the database: one open report of one kind per driver
+   * per order, enforced by a unique index, answered with the row that already
+   * exists. A key would protect the same thing less well, because it would only
+   * recognise the retry that reused it.
+   */
+  @Post('orders/:orderId/issues')
+  reportIssue(
+    @CurrentDriver() driver: RequestDriver,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body(zodBody(reportDeliveryIssueSchema)) body: ReportDeliveryIssueInput,
+  ): Promise<DeliveryIssueDto> {
+    return this.issues.report(driver, orderId, body);
+  }
+
+  /**
+   * What this driver has reported, and what the branch said back.
+   *
+   * Scoped by `@CurrentDriver()` like everything else here, so the `branchId`
+   * and `courierId` the shared query schema allows are ignored. The app filters
+   * by `orderId` to show a report under the order it belongs to.
+   */
+  @Get('issues')
+  listIssues(
+    @CurrentDriver() driver: RequestDriver,
+    @Query(zodQuery(deliveryIssueQuerySchema)) query: DeliveryIssueQuery,
+  ): Promise<Paginated<DeliveryIssueDto>> {
+    return this.issues.listForDriver(driver, query);
   }
 
   /* -------------------------------- earnings ------------------------------- */

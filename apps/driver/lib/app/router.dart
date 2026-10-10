@@ -8,6 +8,7 @@ import '../screens/order_detail_screen.dart';
 import '../screens/orders_screen.dart';
 import '../screens/profile_screen.dart';
 import '../screens/splash_screen.dart';
+import '../screens/support_screen.dart';
 import '../state/session_controller.dart';
 import 'shell.dart';
 
@@ -19,6 +20,7 @@ abstract final class Routes {
   static const String orders = '/orders';
   static const String earnings = '/earnings';
   static const String profile = '/profile';
+  static const String support = '/profile/support';
 
   static String order(String id) => '/orders/$id';
 }
@@ -120,6 +122,18 @@ GoRouter buildRouter(SessionController session) {
                 path: Routes.profile,
                 builder: (BuildContext context, GoRouterState state) =>
                     const ProfileScreen(),
+                routes: <RouteBase>[
+                  // Under حسابي rather than a fifth tab. A driver needs this
+                  // rarely and urgently, which argues for it being somewhere
+                  // predictable rather than somewhere prominent - and a tab
+                  // bar with five items on a 5" screen makes the four they use
+                  // every delivery harder to hit.
+                  GoRoute(
+                    path: 'support',
+                    builder: (BuildContext context, GoRouterState state) =>
+                        const SupportScreen(),
+                  ),
+                ],
               ),
             ],
           ),

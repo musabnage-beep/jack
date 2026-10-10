@@ -9,6 +9,8 @@ import type {
   CodCollectionDto,
   CodCollectionStatus,
   CourierDto,
+  DeliveryIssueDto,
+  DeliveryIssueStatus,
   InventoryMovementRecord,
   LowStockItem,
   OrderAction,
@@ -89,6 +91,33 @@ export function fetchOrderStats(
 
 export function fetchCouriers(): Promise<CourierDto[]> {
   return serverFetch<CourierDto[]>('/couriers');
+}
+
+/* ------------------------------- the drivers ------------------------------ */
+
+/**
+ * What the drivers are reporting, oldest first.
+ *
+ * Oldest first is the API's ordering and the right one for a queue: a report
+ * that has sat unread for forty minutes is the one somebody is still standing
+ * next to, and a newest-first list buries it under every report filed since.
+ *
+ * No `branchId` is sent. The API merges the caller's own scope over the query,
+ * so an employee asking about another branch is answered with their own - which
+ * means this screen cannot be pointed at somebody else's drivers by editing a
+ * URL, and does not need to defend itself against one.
+ */
+export function fetchDeliveryIssues(
+  query: { status?: DeliveryIssueStatus; orderId?: string; page?: number } = {},
+): Promise<Paginated<DeliveryIssueDto>> {
+  return serverFetch<Paginated<DeliveryIssueDto>>('/delivery-issues', {
+    query: {
+      ...(query.status === undefined ? {} : { status: query.status }),
+      ...(query.orderId === undefined ? {} : { orderId: query.orderId }),
+      page: query.page ?? 1,
+      limit: PAGE_SIZE,
+    },
+  });
 }
 
 /* -------------------------------- the money ------------------------------- */

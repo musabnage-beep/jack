@@ -12,7 +12,9 @@ import {
   computeDeliveryEarning,
   driverArrivedNotification,
   isDriverStepAlreadyDone,
+  orderCancelledNotification,
   orderDeliveredNotification,
+  orderUnassignedNotification,
   resolveAssignment,
   resolveAssignmentAnswer,
   resolveTransition,
@@ -130,6 +132,21 @@ type AssignedCourier = {
   userId: string | null;
   branchId: string;
   isReassignment: boolean;
+};
+
+/**
+ * Who was carrying the order when the transaction opened.
+ *
+ * Read before anything in `applyTransition` mutates, because every path that
+ * takes an order away from a driver - a reassignment, a cancellation, a retry -
+ * erases the only record of who had it in the act of taking it. The driver who
+ * most needs to be told has, by the end of the transaction, become
+ * unidentifiable from the order alone.
+ */
+type PreviousHolder = {
+  courierId: string;
+  /** Null for an external courier, who has no account to notify. */
+  userId: string | null;
 };
 
 /** The courier row as `SELECT ... FOR UPDATE` returns it: raw column names. */
@@ -748,6 +765,13 @@ export class OrdersService {
         );
       }
 
+      // Taken before the first write, for the reason on `PreviousHolder`. It is
+      // read unconditionally rather than only on the actions that strand a
+      // driver: deciding here which transitions those are would put the rule in
+      // two places, and the read is one indexed row inside a transaction that
+      // is already doing several.
+      const holder = await this.holderOf(tx, params.orderId);
+
       const now = new Date();
       const data: Prisma.OrderUncheckedUpdateInput = { status: outcome.to };
 
@@ -807,7 +831,7 @@ export class OrdersService {
 
       // The statuses travel out with the leg because the tracking window is
       // defined by them, and `current.status` exists only in here.
-      return { leg, from: current.status, to: outcome.to };
+      return { leg, from: current.status, to: outcome.to, holder };
     });
 
     // `WITH_DELIVERY` unconditionally, including on the customer's own
@@ -824,6 +848,16 @@ export class OrdersService {
     // assignment that a later statement then rolled back - and unlike a database
     // write, a buzz cannot be taken back.
     if (committed.leg !== null) await this.notifyAssignedDriver(saved, committed.leg);
+
+    // Second, and always second. If one driver is gaining the order and another
+    // is losing it, the gaining driver is the one whose phone should buzz first
+    // - they are the one who has to start driving.
+    await this.notifyDriverWhoLostTheOrder(saved, {
+      to: committed.to,
+      reason: params.reason ?? null,
+      holder: committed.holder,
+      assigned: committed.leg,
+    });
 
     await this.notifyCustomerOfHandover(saved, committed.to);
 
@@ -931,6 +965,99 @@ export class OrdersService {
         isReassignment: assigned.isReassignment,
       }),
     );
+  }
+
+  /**
+   * Tells a driver to stop driving.
+   *
+   * Every other notification in this file is news about work somebody has. This
+   * one is the only message whose *absence* costs anybody anything: a driver
+   * whose order was reassigned or cancelled while they were in the car has an
+   * order on their screen, an address in their head and no reason to doubt
+   * either. They arrive at a door the shop has already refunded. The push is
+   * what stops that trip, which is why it is a push and not a thing they would
+   * find out at the next pull-to-refresh.
+   *
+   * Two situations, told apart by what replaced them rather than by the action
+   * name - which keeps this correct when a new action gains `requiresCourier`:
+   *
+   * - A cancellation. Nobody is carrying it now. Said whatever the holder's
+   *   place in the delivery was, because `cancel` is legal while a driver is on
+   *   the road and that is exactly the case worth a buzz.
+   * - A different courier is on the leg. The order has moved, and the reason
+   *   the dispatcher typed travels with it: `reassign_courier` requires one
+   *   precisely so this message is not "your order is gone, no explanation".
+   *
+   * Silent when the two couriers are the same record. Re-assigning an order to
+   * the driver who already has it is a legal no-op a dispatcher reaches by
+   * double-clicking, and "you have lost this order" followed by "you have been
+   * given this order" would be a worse answer than nothing.
+   *
+   * An external courier has no account and hears nothing, as everywhere else.
+   */
+  private async notifyDriverWhoLostTheOrder(
+    order: {
+      id: string;
+      orderNumber: string;
+      delivery?: { assignedAt: Date | null } | null;
+    },
+    ctx: {
+      to: OrderStatus;
+      reason: string | null;
+      holder: PreviousHolder | null;
+      assigned: AssignedCourier | null;
+    },
+  ): Promise<void> {
+    const holder = ctx.holder;
+    if (holder === null || holder.userId === null) return;
+
+    if (ctx.to === 'cancelled') {
+      await this.notifications.notify(
+        holder.userId,
+        orderCancelledNotification({
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          courierId: holder.courierId,
+          reason: ctx.reason,
+        }),
+      );
+      return;
+    }
+
+    if (ctx.assigned === null || ctx.assigned.courierId === holder.courierId) return;
+
+    // The committed assignment stamp, never a fresh clock, for the same reason
+    // the arrival push reads `arrivedAt`: the dedupe key is built from it, and a
+    // retry through this path has to produce the key it produced the first time
+    // or the suppression is decorative. The leg was just written, so this is
+    // null only if the row vanished underneath us.
+    const reassignedAt = order.delivery?.assignedAt;
+    if (reassignedAt === null || reassignedAt === undefined) return;
+
+    await this.notifications.notify(
+      holder.userId,
+      orderUnassignedNotification({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        courierId: holder.courierId,
+        reason: ctx.reason,
+        reassignedAt,
+      }),
+    );
+  }
+
+  /** Who is on the delivery leg right now, with their account if they have one. */
+  private async holderOf(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+  ): Promise<PreviousHolder | null> {
+    const delivery = await tx.delivery.findUnique({
+      where: { orderId },
+      select: { courierId: true, courier: { select: { userId: true } } },
+    });
+    if (delivery?.courierId == null) return null;
+
+    return { courierId: delivery.courierId, userId: delivery.courier?.userId ?? null };
   }
 
   /**

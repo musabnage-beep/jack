@@ -17,6 +17,7 @@ export { Button } from './ui/button';
 export { Card, CardHeader } from './ui/card';
 export { CashReport } from './ui/cash-report';
 export { CollectionList } from './ui/collection-list';
+export { DeliveryIssues } from './ui/delivery-issues';
 export { DeliveryMap } from './ui/delivery-map';
 export { DeliveryProof } from './ui/delivery-proof';
 export { DriverTracking } from './ui/driver-tracking';

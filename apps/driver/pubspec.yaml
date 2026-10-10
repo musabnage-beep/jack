@@ -51,6 +51,20 @@ dependencies:
   # without a key still builds and the key never reaches version control.
   google_maps_flutter: ^2.9.0
 
+  # Push. A driver who only finds out about an order by opening the app is a
+  # driver dispatch cannot reach, which makes this the difference between a
+  # roster and a queue.
+  #
+  # Both are optional at build time, the same way the maps key is. The
+  # google-services Gradle plugin is applied only when
+  # `android/app/google-services.json` is actually present, and `PushMessages`
+  # treats a failed `Firebase.initializeApp` as "this build has no push" rather
+  # than as a crash. A contributor who clones this repo gets an app that runs,
+  # signs in and delivers orders, with the notification layer switched off and
+  # saying so - which is a far better failure than a red screen on launch.
+  firebase_core: ^4.15.0
+  firebase_messaging: ^16.7.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -107,6 +107,32 @@ enum CodCollectionStatus {
   voided
 }
 
+/// The seven things a driver reports when a delivery stops going to plan.
+///
+/// A closed list rather than free text because the question a supervisor asks at
+/// the end of a week - which addresses keep failing - needs a column and not
+/// three hundred sentences. The note carries the particulars.
+enum DeliveryIssueType {
+  customer_unreachable
+  wrong_address
+  customer_postponed
+  store_delayed
+  delivery_attempt_failed
+  order_problem
+  other
+}
+
+/// Where a reported problem stands.
+///
+/// Notably absent: anything that closes the order. Resolving an issue and
+/// cancelling a delivery are different acts through different routes, and
+/// collapsing them is how an order ends up cancelled by a timer nobody pressed.
+enum DeliveryIssueStatus {
+  open
+  acknowledged
+  resolved
+}
+
 enum FulfillmentType {
   delivery
   pickup
@@ -216,6 +242,7 @@ model User {
   refundsRequested   Refund[]            @relation("RefundRequestedBy")
   cashSettlements    CashSettlement[]    @relation("CashSettledBy")
   cashVoided         CodCollection[]     @relation("CashVoidedBy")
+  issuesHandled      DeliveryIssue[]     @relation("DeliveryIssueHandledBy")
 
   /// Set only on a `driver` account. The courier record is the delivery identity;
   /// this is the credential attached to it.
@@ -338,6 +365,7 @@ model Branch {
   couponBranches     CouponBranch[]
   codCollections     CodCollection[]
   cashSettlements    CashSettlement[]
+  deliveryIssues     DeliveryIssue[]
 
   @@index([isActive, deletedAt])
   @@map("branches")
@@ -584,6 +612,7 @@ model Order {
   inventoryMovements InventoryMovement[]
   couponRedemptions  CouponRedemption[]
   codCollection      CodCollection?
+  deliveryIssues     DeliveryIssue[]
 
   @@index([branchId, status, placedAt])
   @@index([customerId, placedAt])
@@ -688,6 +717,7 @@ model Courier {
   locations   DeliveryLocation[]
   collections CodCollection[]
   settlements CashSettlement[]
+  issues      DeliveryIssue[]
 
   @@unique([branchId, phone])
   @@index([branchId, isActive])
@@ -826,6 +856,70 @@ model Delivery {
 
   @@index([courierId])
   @@map("deliveries")
+}
+
+/// What a driver said went wrong, and what the branch did about it.
+///
+/// A table of its own rather than columns on the delivery, because a delivery
+/// has one of everything and a difficult one collects several of these: the
+/// store was late, then the customer did not answer, then the address turned out
+/// to be the next street. Flattening that onto the leg would keep the last one
+/// and lose the story, and the story is what a supervisor is reading.
+///
+/// Nothing in here changes the order. There is no column that cancels, fails or
+/// releases anything, and the service that writes these rows does not touch the
+/// order table at all - a report is a message to a human, and the human decides.
+model DeliveryIssue {
+  id      String @id @default(uuid()) @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  /// Who reported it. `Restrict`, not `SetNull`: a report that no longer names
+  /// its author is a complaint from nobody, and the branch needs to know whose
+  /// run keeps producing these. Couriers are soft-deleted anyway.
+  courierId String  @map("courier_id") @db.Uuid
+  courier   Courier @relation(fields: [courierId], references: [id], onDelete: Restrict)
+
+  /// Copied off the order so a branch's queue is one indexed read rather than a
+  /// join, and so branch isolation can be enforced on this table directly.
+  branchId String @map("branch_id") @db.Uuid
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  type   DeliveryIssueType
+  /// The particulars, in the driver's own words. Required only for `other`,
+  /// where the type says nothing on its own.
+  note   String?             @db.VarChar(500)
+  status DeliveryIssueStatus @default(open)
+
+  /// Non-null exactly while the issue is unresolved, holding
+  /// `orderId:courierId:type`, and set to null when it closes.
+  ///
+  /// This single column is the duplicate rule: Postgres allows any number of
+  /// nulls in a unique index, so a driver cannot have two open reports of one
+  /// kind on one order, while a problem that genuinely recurs after the branch
+  /// dealt with it can be reported again. A constraint on the three columns
+  /// alone would forbid the second report, and the same address being wrong
+  /// twice on two different days is news both times.
+  openKey String? @unique @map("open_key") @db.VarChar(200)
+
+  /// The employee who answered, and what they said. Both null while nobody has.
+  handledById String? @map("handled_by_id") @db.Uuid
+  handledBy   User?   @relation("DeliveryIssueHandledBy", fields: [handledById], references: [id], onDelete: SetNull)
+  /// Required to resolve. A closed report with nothing written beside it is
+  /// indistinguishable, a month later, from one nobody ever read.
+  resolution  String? @db.VarChar(500)
+
+  acknowledgedAt DateTime? @map("acknowledged_at") @db.Timestamptz(3)
+  resolvedAt     DateTime? @map("resolved_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  /// The dispatcher's queue: this branch, still unanswered, oldest first.
+  @@index([branchId, status, createdAt])
+  @@index([orderId, createdAt])
+  @@index([courierId, createdAt])
+  @@map("delivery_issues")
 }
 
 /// The breadcrumb trail of one delivery.

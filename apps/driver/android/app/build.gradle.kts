@@ -7,6 +7,23 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Firebase, but only for a checkout that actually has a Firebase project.
+//
+// `com.google.gms.google-services` fails the build outright when
+// `google-services.json` is missing - it is not a warning, the task errors - so
+// applying it unconditionally would mean nobody could compile this app without
+// somebody's service account. Applying it conditionally keeps the two cases
+// honest: with the file, push works; without it, the app builds, runs, signs in
+// and delivers orders, and `PushMessages` reports that this build has no push.
+//
+// The file is gitignored. It is not a secret - it ships inside every APK - but
+// it names a specific Firebase project, and a fork that inherited ours would
+// register its drivers' handsets against our sender id.
+val googleServicesJson = file("google-services.json")
+if (googleServicesJson.exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // The Maps SDK key, read from local.properties and never committed.
 //
 // It has to reach the manifest, because that is the only place the Android Maps SDK

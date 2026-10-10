@@ -13,7 +13,9 @@
  * duplicate or deliver late, and nothing downstream may assume otherwise.
  */
 
+import { DELIVERY_ISSUE_TYPE_LABELS_AR } from './delivery-issues.js';
 import { HALALAS_PER_SAR } from './money.js';
+import type { DeliveryIssueType } from './delivery-issues.js';
 import type { Halalas } from './money.js';
 import type { PaymentMethod } from './enums.js';
 
@@ -27,10 +29,16 @@ export type DevicePlatform = (typeof DEVICE_PLATFORMS)[number];
 export const NOTIFICATION_TYPES = [
   /** A dispatcher has given this driver an order. */
   'order_assigned',
-  /** The order was taken back and given to somebody else. */
+  /** This driver has been given an order that was somebody else's. */
   'order_reassigned',
+  /** The opposite side of a reassignment: the order is no longer this driver's. */
+  'order_unassigned',
   /** The branch cancelled an order the driver was holding. */
   'order_cancelled',
+  /** An employee has answered a problem this driver reported. */
+  'delivery_issue_update',
+  /** A branch has counted this driver's cash in. */
+  'cash_settled',
   /** Sent to the customer: the driver is outside and there is a code to read out. */
   'driver_arrived',
   /** Sent to the customer: the order has been handed over. */
@@ -147,6 +155,158 @@ export function assignmentNotification(input: AssignmentNotificationInput): Noti
  */
 export function assignmentDedupeKey(orderId: string, courierId: string): string {
   return `order_assigned:${orderId}:${courierId}`;
+}
+
+/**
+ * The other half of a reassignment: told to the driver who just lost the order.
+ *
+ * This is the one message in the file whose absence is dangerous rather than
+ * merely unhelpful. Everything else here tells somebody about work they have;
+ * this tells somebody to stop. A driver who was not told is a driver still
+ * riding to an address that is no longer theirs, and the order is meanwhile on
+ * its way there with somebody else.
+ *
+ * So it is keyed on the reassignment and not merely on the pair. The assignment
+ * key is deliberately timeless - a second buzz about an order you already have
+ * is noise - but a shift where an order moves A to B to A to B must buzz A both
+ * times they lose it. The instant comes from the new `assignedAt` the transition
+ * wrote rather than from a fresh clock, so a replayed request produces the key
+ * it produced the first time and is still suppressed.
+ *
+ * The reason is carried through verbatim. `reassign_courier` requires one, and
+ * the driver losing the order is who it was required for.
+ */
+export function orderUnassignedNotification(input: {
+  orderId: string;
+  orderNumber: string;
+  courierId: string;
+  reason: string | null;
+  reassignedAt: Date;
+}): NotificationPayload {
+  return {
+    type: 'order_unassigned',
+    titleAr: 'تم تحويل الطلب إلى مندوب آخر',
+    bodyAr: [
+      `طلب ${input.orderNumber}`,
+      input.reason ?? 'لم تُذكر الأسباب',
+      'لا تتابع التوصيل',
+    ].join(' • '),
+    data: {
+      type: 'order_unassigned',
+      orderId: input.orderId,
+      orderNumber: input.orderNumber,
+      // The list, not the order. The order is not this driver's any more, so
+      // `GET /driver/orders/:id` answers 404 for it, and a tap that lands on an
+      // error page would turn the clearest message in this file into a bug
+      // report. `orderId` is still carried so the app can drop the card it is
+      // holding without waiting for a refresh.
+      screen: 'orders',
+    },
+    dedupeKey: `order_unassigned:${input.orderId}:${input.courierId}:${input.reassignedAt.toISOString()}`,
+  };
+}
+
+/**
+ * The order is off, told to whoever was carrying it.
+ *
+ * Keyed on the order and the driver with no timestamp, because an order is
+ * cancelled once and a second one of these would mean something is wrong that a
+ * push cannot fix.
+ *
+ * Sent only to a driver who actually had it. A cancellation from `pending` has
+ * no courier on the leg and nobody to tell, and the branch staff who pressed the
+ * button do not need their own phones to buzz.
+ */
+export function orderCancelledNotification(input: {
+  orderId: string;
+  orderNumber: string;
+  courierId: string;
+  reason: string | null;
+}): NotificationPayload {
+  return {
+    type: 'order_cancelled',
+    titleAr: 'أُلغي الطلب',
+    bodyAr: [`طلب ${input.orderNumber}`, input.reason ?? 'لم تُذكر الأسباب'].join(' • '),
+    data: {
+      type: 'order_cancelled',
+      orderId: input.orderId,
+      orderNumber: input.orderNumber,
+      screen: 'orders',
+    },
+    dedupeKey: `order_cancelled:${input.orderId}:${input.courierId}`,
+  };
+}
+
+/**
+ * Somebody in the branch answered the problem the driver reported.
+ *
+ * This is what makes the problem-reporting feature worth having. A report that
+ * vanishes into a dashboard teaches a driver to stop filing them and start
+ * phoning, and then the branch loses the record as well as the call. The reply
+ * closes the loop on the same screen the driver reported from.
+ *
+ * Keyed on the issue *and the state it moved to*, so acknowledging and then
+ * resolving one report buzzes twice - which is right, they are two different
+ * pieces of news - while an employee who saves the same step twice buzzes once.
+ */
+export function deliveryIssueUpdateNotification(input: {
+  issueId: string;
+  orderId: string;
+  orderNumber: string;
+  issueType: DeliveryIssueType;
+  resolved: boolean;
+  /** The employee's words, present only on a resolution. */
+  resolution: string | null;
+}): NotificationPayload {
+  const label = DELIVERY_ISSUE_TYPE_LABELS_AR[input.issueType];
+
+  return {
+    type: 'delivery_issue_update',
+    titleAr: input.resolved ? 'تم الرد على ملاحظتك' : 'جارٍ معالجة ملاحظتك',
+    bodyAr: [
+      `طلب ${input.orderNumber}`,
+      label,
+      input.resolved ? (input.resolution ?? 'أُغلقت الملاحظة') : 'الفرع يتابع المشكلة',
+    ].join(' • '),
+    data: {
+      type: 'delivery_issue_update',
+      issueId: input.issueId,
+      orderId: input.orderId,
+      orderNumber: input.orderNumber,
+      issueType: input.issueType,
+      screen: 'order',
+    },
+    dedupeKey: `delivery_issue_update:${input.issueId}:${input.resolved ? 'resolved' : 'acknowledged'}`,
+  };
+}
+
+/**
+ * A branch has counted the driver's cash in.
+ *
+ * The receipt matters more here than anywhere else in this file, because this is
+ * the one notification that is about the driver's own liability. Until a
+ * settlement exists the system records a named person as holding money; this is
+ * how that person finds out, in writing, that it no longer does.
+ *
+ * Keyed on the settlement, which is created once per handover.
+ */
+export function cashSettledNotification(input: {
+  settlementId: string;
+  amount: Halalas;
+  collectionCount: number;
+}): NotificationPayload {
+  return {
+    type: 'cash_settled',
+    titleAr: 'تم استلام النقد منك',
+    bodyAr: `${money(input.amount)} • ${String(input.collectionCount)} تحصيل`,
+    data: {
+      type: 'cash_settled',
+      settlementId: input.settlementId,
+      amount: String(input.amount),
+      screen: 'earnings',
+    },
+    dedupeKey: `cash_settled:${input.settlementId}`,
+  };
 }
 
 /**

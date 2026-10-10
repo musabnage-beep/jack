@@ -2,10 +2,12 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import { Card, CardHeader } from '@jack/web-kit';
+import { DeliveryIssues } from '@jack/web-kit';
 import { EmptyState } from '@jack/web-kit';
 import { OrderRow } from '@jack/web-kit';
 import { Stat } from '@jack/web-kit';
-import { fetchLowStock, fetchOrderStats, fetchOrders } from '@/lib/queries';
+import { answerDeliveryIssue } from './orders/actions';
+import { fetchDeliveryIssues, fetchLowStock, fetchOrderStats, fetchOrders } from '@/lib/queries';
 import { integer, money, riyadhDayStart } from '@jack/web-kit';
 
 /**
@@ -22,10 +24,15 @@ import { integer, money, riyadhDayStart } from '@jack/web-kit';
 export default async function HomePage(): Promise<ReactNode> {
   const since = riyadhDayStart();
 
-  const [stats, waiting, lowStock] = await Promise.all([
+  const [stats, waiting, lowStock, issues] = await Promise.all([
     fetchOrderStats({ from: since }),
     fetchOrders({ status: 'pending' }),
     fetchLowStock(),
+    // `open` only, not everything unresolved. An acknowledged report is already
+    // somebody's; a home screen that kept it in the "needs you" list would be
+    // asking two employees to phone the same customer, and would teach the rest
+    // to scroll past the panel.
+    fetchDeliveryIssues({ status: 'open' }),
   ]);
 
   const inFlight =
@@ -87,6 +94,21 @@ export default async function HomePage(): Promise<ReactNode> {
               </Link>
             }
           />
+        </Card>
+      )}
+
+      {/* Above the waiting orders, and the only panel on this page that is about
+          a person rather than a queue. A driver who reports a problem is stopped
+          where they stand until somebody answers; an order waiting to be
+          accepted is at least still sitting in a warm shop. Hidden entirely when
+          there are none, because this is a page people learn the shape of. */}
+      {issues.items.length > 0 && (
+        <Card as="section">
+          <CardHeader
+            title="بلاغات من المندوبين"
+            description="الأقدم أولاً. المندوب واقف ينتظر رداً - التواصل معه لا يغيّر الطلب."
+          />
+          <DeliveryIssues action={answerDeliveryIssue} issues={issues.items} showOrder />
         </Card>
       )}
 

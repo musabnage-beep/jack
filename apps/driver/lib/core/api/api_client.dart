@@ -108,6 +108,26 @@ class ApiClient {
     authenticated: authenticated,
   );
 
+  /// DELETE with a body, which is unusual but correct here.
+  ///
+  /// `DELETE /notifications/devices` names the token to retire in the body
+  /// rather than the path, because an FCM token is several hundred characters
+  /// of base64url and belongs nowhere near a URL or a server access log. The
+  /// `http` package's convenience `delete` cannot carry one, so this goes
+  /// through `http.Request` like every other verb here.
+  Future<Object?> delete(
+    String path, {
+    Object? body,
+    Map<String, String>? query,
+    bool authenticated = true,
+  }) => _send(
+    'DELETE',
+    path,
+    body: body,
+    query: query,
+    authenticated: authenticated,
+  );
+
   void close() => _http.close();
 
   /* ------------------------------ plumbing ------------------------------ */

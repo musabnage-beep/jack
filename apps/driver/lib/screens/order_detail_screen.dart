@@ -15,10 +15,12 @@ import '../core/tracking/route_rules.dart';
 import '../core/tracking/tracking_rules.dart';
 import '../data/orders_repository.dart';
 import '../data/tracking_repository.dart';
+import '../models/delivery_issue.dart';
 import '../models/delivery_route.dart';
 import '../models/enums.dart';
 import '../models/location_fix.dart';
 import '../models/order.dart';
+import '../models/paginated.dart';
 import '../state/async_value.dart';
 import '../state/orders_controller.dart';
 import '../state/shift_controller.dart';
@@ -29,6 +31,7 @@ import '../theme/typography.dart';
 import '../widgets/delivery_map.dart';
 import '../widgets/error_view.dart';
 import '../widgets/order_card.dart';
+import '../widgets/report_issue_sheet.dart';
 import '../widgets/status_pill.dart';
 import '../widgets/tracking_banner.dart';
 
@@ -51,6 +54,15 @@ class OrderDetailScreen extends StatefulWidget {
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
   AsyncValue<Order> _order = const AsyncValue<Order>.loading();
 
+  /// This driver's own reports against this order, oldest first.
+  ///
+  /// Held here rather than inside the card so that filing one can refresh the
+  /// list in the same gesture, and so a failed read of the reports cannot take
+  /// the address off the screen. Empty is both "none filed" and "the read has
+  /// not answered"; the card draws nothing either way, which is right - there
+  /// is no useful difference between the two to a driver standing at a door.
+  List<DeliveryIssue> _issues = const <DeliveryIssue>[];
+
   @override
   void initState() {
     super.initState();
@@ -59,6 +71,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final Order? known = _known();
     if (known != null) _order = AsyncValue<Order>.refreshing(known);
     unawaited(_load());
+    unawaited(_loadIssues());
   }
 
   Order? _known() {
@@ -85,6 +98,46 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             : AsyncValue<Order>.data(current);
       });
     }
+  }
+
+  /// Reads the reports filed against this order, and swallows a failure.
+  ///
+  /// Deliberately silent on error. These are a supplement to the order, not the
+  /// order; a driver who cannot reach the network needs the address and the
+  /// phone number, and an error banner over the top of them because a history
+  /// list failed would cost them the delivery to tell them nothing they can act
+  /// on. Pull-to-refresh retries it along with everything else.
+  Future<void> _loadIssues() async {
+    final OrdersRepository repository = context.read<OrdersRepository>();
+    try {
+      final Paginated<DeliveryIssue> page = await repository.issues(
+        orderId: widget.orderId,
+      );
+      if (!mounted) return;
+      setState(() => _issues = page.items);
+    } on ApiException {
+      // Keeps whatever was already on screen.
+    }
+  }
+
+  /// Opens the report sheet, and does nothing to the order either way.
+  ///
+  /// The order is not re-read and the action bar is not relabelled, because
+  /// filing a report changes nothing about the delivery - the branch decides.
+  /// Pretending otherwise here would be the bug the whole feature is shaped to
+  /// avoid.
+  Future<void> _reportIssue() async {
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final DeliveryIssue? filed = await showReportIssueSheet(
+      context,
+      orderId: widget.orderId,
+    );
+    if (filed == null || !mounted) return;
+
+    messenger.showSnackBar(
+      const SnackBar(content: Text('تم إرسال البلاغ للفرع.')),
+    );
+    await _loadIssues();
   }
 
   /// Reports a step and adopts whatever the server says the order now is.
@@ -123,7 +176,21 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final Order? order = _order.valueOrNull;
 
     return Scaffold(
-      appBar: AppBar(title: Text(order?.orderNumber ?? 'الطلب')),
+      appBar: AppBar(
+        title: Text(order?.orderNumber ?? 'الطلب'),
+        actions: <Widget>[
+          // In the bar and not in the action bar below, which carries the one
+          // step that moves the delivery forward. A report is not a step, and
+          // a driver reaching for "تم التسليم" must not find "الإبلاغ عن
+          // مشكلة" under their thumb.
+          if (order != null)
+            IconButton(
+              onPressed: _reportIssue,
+              tooltip: 'الإبلاغ عن مشكلة',
+              icon: const Icon(Icons.report_problem_outlined),
+            ),
+        ],
+      ),
       body: switch (_order) {
         AsyncFailure<Order>(:final ApiException error) => ErrorView(
           error: error,
@@ -133,8 +200,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           child: CircularProgressIndicator(),
         ),
         _ => RefreshIndicator(
-          onRefresh: _load,
-          child: _Body(order: order),
+          onRefresh: () async {
+            await _load();
+            await _loadIssues();
+          },
+          child: _Body(order: order, issues: _issues),
         ),
       },
       bottomNavigationBar: order == null
@@ -145,9 +215,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.order});
+  const _Body({required this.order, required this.issues});
 
   final Order order;
+
+  /// This driver's reports against this order. Empty draws nothing.
+  final List<DeliveryIssue> issues;
 
   @override
   Widget build(BuildContext context) {
@@ -206,6 +279,14 @@ class _Body extends StatelessWidget {
         if (order.notes != null && order.notes!.trim().isNotEmpty) ...<Widget>[
           const SizedBox(height: Space.lg),
           _NoteCard(note: order.notes!),
+        ],
+
+        // Above the items, because a driver who has already reported something
+        // opens this screen to find out what came back - and a reply that sat
+        // under a list of groceries would be a reply they never read.
+        if (issues.isNotEmpty) ...<Widget>[
+          const SizedBox(height: Space.lg),
+          _IssuesCard(issues: issues),
         ],
 
         const SizedBox(height: Space.lg),
@@ -715,6 +796,112 @@ class _NoteCard extends StatelessWidget {
           Expanded(
             child: Text(note, style: Theme.of(context).textTheme.bodySmall),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// What this driver has already reported about this order, and what came back.
+///
+/// The reply half is the point. Without it a report is a message sent into a
+/// building: the driver has no way to tell a branch that has not looked yet
+/// from one that looked and decided, so they report again, and a dispatcher
+/// ends up with four rows describing one doorbell. Showing the status and the
+/// employee's answer here closes the loop on the screen they reported from.
+class _IssuesCard extends StatelessWidget {
+  const _IssuesCard({required this.issues});
+
+  final List<DeliveryIssue> issues;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextTheme text = Theme.of(context).textTheme;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(Space.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text('بلاغاتك عن هذا الطلب', style: text.titleSmall),
+            for (final DeliveryIssue issue in issues) ...<Widget>[
+              const SizedBox(height: Space.md),
+              _IssueRow(issue: issue),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One report: what was said, when, where it got to, and the answer.
+class _IssueRow extends StatelessWidget {
+  const _IssueRow({required this.issue});
+
+  final DeliveryIssue issue;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors c = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+    final String? note = issue.note;
+    final String? resolution = issue.resolution;
+    final String? handledBy = issue.handledByName;
+
+    // Amber while it is still somebody's to pick up, green once it is closed.
+    // Never red: a report is not an error, and a driver who filed one did the
+    // right thing.
+    final bool open = issue.status.isOpen;
+    final Color tint = open ? c.warningSurface : c.successSurface;
+    final Color ink = open ? c.warning : c.success;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(Space.md),
+      decoration: BoxDecoration(color: tint, borderRadius: Radii.fieldRadius),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  issue.type.label,
+                  style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(
+                issue.status.label,
+                style: text.labelSmall?.copyWith(
+                  color: ink,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Space.xxs),
+          Text(
+            formatRelative(issue.createdAt),
+            style: text.bodySmall?.copyWith(color: c.textSecondary),
+          ),
+          if (note != null && note.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: Space.xs),
+            Text(note, style: text.bodySmall),
+          ],
+
+          // The branch's answer, attributed. A name makes the reply something a
+          // driver can follow up on by radio rather than an anonymous verdict.
+          if (resolution != null && resolution.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: Space.sm),
+            Text(
+              handledBy == null ? 'رد الفرع' : 'رد $handledBy',
+              style: text.labelSmall?.copyWith(color: c.textSecondary),
+            ),
+            const SizedBox(height: Space.xxs),
+            Text(resolution, style: text.bodySmall),
+          ],
         ],
       ),
     );

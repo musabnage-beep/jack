@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { DEFAULT_DRIVER_COMPENSATION } from '@jack/contracts';
-import type { DriverCompensation } from '@jack/contracts';
+import { DEFAULT_DRIVER_COMPENSATION, supportChannels } from '@jack/contracts';
+import type { DriverCompensation, SupportChannelsDto } from '@jack/contracts';
 import type { Prisma } from '@prisma/client';
 
 import { AppException } from '../common/errors/app.exception';
@@ -84,6 +84,25 @@ export class SettingsService {
           ? share
           : DEFAULT_DRIVER_COMPENSATION.deliveryFeeShareBasisPoints,
     };
+  }
+
+  /**
+   * How a driver reaches a human.
+   *
+   * There is no fallback here, unlike every other reader in this class, and the
+   * asymmetry is deliberate. A VAT rate that defaults to nothing undercharges
+   * every order, so `vatConfig` guesses; a support number that defaults to
+   * something rings a stranger, so this one must not. `supportChannels` in the
+   * contracts package decides what counts as configured and answers nulls for a
+   * store that has configured nothing - which the apps render as "no channel
+   * set up" rather than as a button that goes nowhere.
+   *
+   * Served from the same cached map as the money settings, so an admin fixing a
+   * wrong number sees it within the TTL and a support screen opening does not
+   * put a query on the database.
+   */
+  async supportChannels(): Promise<SupportChannelsDto> {
+    return supportChannels(await this.load());
   }
 
   async numberValue(key: string, fallback: number): Promise<number> {
