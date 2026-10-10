@@ -76,6 +76,17 @@ export function IconReports({ className }: IconProps): ReactNode {
   );
 }
 
+/** Notes, not a currency glyph: the riyal sign would read as a price, not a till. */
+export function IconCash({ className }: IconProps): ReactNode {
+  return (
+    <Svg className={className}>
+      <rect x={2.5} y={6} width={19} height={12} rx={2} />
+      <circle cx={12} cy={12} r={2.5} />
+      <path d="M6 12h.01M18 12h.01" />
+    </Svg>
+  );
+}
+
 export function IconUsers({ className }: IconProps): ReactNode {
   return (
     <Svg className={className}>

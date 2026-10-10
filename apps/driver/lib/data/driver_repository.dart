@@ -8,8 +8,9 @@ import '../models/json.dart';
 ///
 /// Every method here addresses `/driver/me` or `/driver/earnings`. None of them
 /// takes an id, and there is no overload that does: which driver is being asked
-/// about is decided by the session on the server, so the question "show me
-/// someone else's shift" cannot be phrased from this app.
+/// about is decided by the session on the server, so the questions "show me
+/// someone else's shift" and "show me someone else's pay" cannot be phrased
+/// from this app at all.
 class DriverRepository {
   const DriverRepository(this._api);
 
@@ -48,21 +49,16 @@ class DriverRepository {
   Future<DriverProfile> heartbeat() async =>
       DriverProfile.fromJson(asObject(await _api.post('/driver/me/heartbeat')));
 
-  /// Fees earned and cash held, aggregated in SQL over delivered orders.
+  /// Pay, deliveries and cash held - for today, this week and this month.
   ///
-  /// [from] and [to] are sent as UTC instants because that is what the server
-  /// reads. The screen asking for "today" is responsible for deciding when
-  /// today started in Riyadh.
-  Future<DriverEarnings> earnings({DateTime? from, DateTime? to}) async =>
-      DriverEarnings.fromJson(
-        asObject(
-          await _api.get(
-            '/driver/earnings',
-            query: <String, String>{
-              if (from != null) 'from': from.toUtc().toIso8601String(),
-              if (to != null) 'to': to.toUtc().toIso8601String(),
-            },
-          ),
-        ),
+  /// Sends no window and no driver id. Both used to be this app's business and
+  /// neither is any more: the server knows which courier is asking from the
+  /// session, and it knows when a Riyadh day begins. A request that carried
+  /// dates would let two handsets with differently-set clocks disagree about
+  /// what "today" earned, and the one in the driver's hand would always be the
+  /// one they believed.
+  Future<DriverEarningsSummary> earningsSummary() async =>
+      DriverEarningsSummary.fromJson(
+        asObject(await _api.get('/driver/earnings/summary')),
       );
 }

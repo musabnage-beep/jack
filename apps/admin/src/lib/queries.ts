@@ -2,9 +2,13 @@ import 'server-only';
 
 import type {
   BranchDetail,
+  BranchFinanceReportDto,
   BranchStatsReport,
   BranchSummary,
+  CashSettlementDto,
   CategoryNode,
+  CodCollectionDto,
+  CodCollectionStatus,
   CouponDto,
   CourierDto,
   InventoryMovementRecord,
@@ -265,6 +269,71 @@ export function fetchCouriers(
 
 export function fetchCourier(id: string): Promise<CourierDto> {
   return serverFetch<CourierDto>(`/couriers/${id}`);
+}
+
+/* --------------------------------- finance --------------------------------- */
+
+/**
+ * One branch's cash, per driver.
+ *
+ * `branchId` is required and not optional, which is the one way this differs
+ * from the employee dashboard's version. An admin has no branch of their own,
+ * so `resolveBranchId` on the API refuses a request that names none - and
+ * outstanding cash is recoverable from a named person at a named branch, which
+ * makes a store-wide total a figure nobody can act on.
+ *
+ * Every number comes aggregated from SQL. The outstanding total especially must
+ * never be re-derived here from a page of collections: `limit` caps the page,
+ * and a debt reported too small is the one error on this screen that reads as
+ * good news.
+ */
+export function fetchCashReport(
+  branchId: string,
+  query: { from?: string; to?: string } = {},
+): Promise<BranchFinanceReportDto> {
+  return serverFetch<BranchFinanceReportDto>('/finance/report', {
+    query: {
+      branchId,
+      ...(query.from === undefined ? {} : { from: query.from }),
+      ...(query.to === undefined ? {} : { to: query.to }),
+    },
+  });
+}
+
+export function fetchCollections(
+  branchId: string,
+  query: {
+    status?: CodCollectionStatus;
+    courierId?: string;
+    from?: string;
+    page?: number;
+  } = {},
+): Promise<Paginated<CodCollectionDto>> {
+  return serverFetch<Paginated<CodCollectionDto>>('/finance/collections', {
+    query: {
+      branchId,
+      ...(query.status === undefined ? {} : { status: query.status }),
+      ...(query.courierId === undefined ? {} : { courierId: query.courierId }),
+      ...(query.from === undefined ? {} : { from: query.from }),
+      page: query.page ?? 1,
+      limit: PAGE_SIZE,
+    },
+  });
+}
+
+export function fetchSettlements(
+  branchId: string,
+  query: { courierId?: string; from?: string; page?: number } = {},
+): Promise<Paginated<CashSettlementDto>> {
+  return serverFetch<Paginated<CashSettlementDto>>('/finance/settlements', {
+    query: {
+      branchId,
+      ...(query.courierId === undefined ? {} : { courierId: query.courierId }),
+      ...(query.from === undefined ? {} : { from: query.from }),
+      page: query.page ?? 1,
+      limit: PAGE_SIZE,
+    },
+  });
 }
 
 /* --------------------------------- coupons --------------------------------- */

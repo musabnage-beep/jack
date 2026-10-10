@@ -1,10 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DriverOrderActionInput, OrderDto } from '@jack/contracts';
+import type {
+  CodCollectionDto,
+  CollectionQuery,
+  DriverEarningsSummaryDto,
+  DriverOrderActionInput,
+  OrderDto,
+  Paginated,
+} from '@jack/contracts';
 
 import { AppException } from '../../common/errors/app.exception';
 import { DriverController } from '../driver.controller';
 import type { DeliveryVerificationService } from '../../orders/delivery-verification.service';
 import type { DriverService } from '../driver.service';
+import type { FinanceService } from '../../finance/finance.service';
 import type { IdempotencyService } from '../../common/idempotency/idempotency.service';
 import type { OrdersService } from '../../orders/orders.service';
 import type { RequestDriver, RequestUser } from '../../auth/auth.types';
@@ -28,14 +36,21 @@ function build() {
     release: vi.fn().mockResolvedValue(undefined),
   };
 
+  const finance = {
+    summaryForDriver: vi.fn(),
+    listCollectionsForDriver: vi.fn(),
+    listSettlementsForDriver: vi.fn(),
+  };
+
   const controller = new DriverController(
     {} as DriverService,
     orders as unknown as OrdersService,
     verification as unknown as DeliveryVerificationService,
+    finance as unknown as FinanceService,
     idempotency as unknown as IdempotencyService,
   );
 
-  return { controller, orders, verification, idempotency };
+  return { controller, orders, verification, finance, idempotency };
 }
 
 /**
@@ -201,5 +216,57 @@ describe('asking for a fresh delivery code', () => {
     verification.reissue.mockRejectedValue(refusal);
 
     await expect(controller.reissueDeliveryCode(driver, ORDER_ID)).rejects.toBe(refusal);
+  });
+});
+
+/**
+ * The money routes, which are the ones where naming the wrong person is not an
+ * inconvenience but a leak of somebody's pay and somebody's debt.
+ *
+ * All three tests assert the same thing from three angles: the courier these
+ * endpoints answer for is the one the guard resolved, and there is no argument
+ * through which a client could nominate another.
+ */
+describe('a driver reading their own money', () => {
+  const summary = {} as DriverEarningsSummaryDto;
+  const empty = {} as Paginated<CodCollectionDto>;
+
+  it('summarises the session driver, with no id in the request at all', async () => {
+    const { controller, finance } = build();
+    finance.summaryForDriver.mockResolvedValue(summary);
+
+    await controller.earningsSummary(driver, {});
+
+    expect(finance.summaryForDriver).toHaveBeenCalledWith(driver, undefined);
+  });
+
+  it('passes the clock override through, which is all the query carries', async () => {
+    const { controller, finance } = build();
+    finance.summaryForDriver.mockResolvedValue(summary);
+
+    await controller.earningsSummary(driver, { asOf: '2026-03-10T12:00:00.000Z' });
+
+    expect(finance.summaryForDriver).toHaveBeenCalledWith(driver, '2026-03-10T12:00:00.000Z');
+  });
+
+  it('hands collections and settlements the courier record, never the query', async () => {
+    // The shared query schema accepts a `courierId` because branch staff send
+    // one. Here it travels no further than the service, which scopes on the
+    // first argument - so a driver who forges the field reads their own rows.
+    const { controller, finance } = build();
+    finance.listCollectionsForDriver.mockResolvedValue(empty);
+    finance.listSettlementsForDriver.mockResolvedValue(empty);
+
+    const forged = {
+      page: 1,
+      limit: 20,
+      courierId: '99999999-9999-4999-8999-999999999999',
+    } as CollectionQuery;
+
+    await controller.collections(driver, forged);
+    await controller.settlements(driver, forged);
+
+    expect(finance.listCollectionsForDriver).toHaveBeenCalledWith(driver, forged);
+    expect(finance.listSettlementsForDriver).toHaveBeenCalledWith(driver, forged);
   });
 });

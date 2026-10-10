@@ -2,8 +2,12 @@ import 'server-only';
 
 import type {
   BranchDetail,
+  BranchFinanceReportDto,
   BranchStatsReport,
+  CashSettlementDto,
   CategoryNode,
+  CodCollectionDto,
+  CodCollectionStatus,
   CourierDto,
   InventoryMovementRecord,
   LowStockItem,
@@ -85,6 +89,61 @@ export function fetchOrderStats(
 
 export function fetchCouriers(): Promise<CourierDto[]> {
   return serverFetch<CourierDto[]>('/couriers');
+}
+
+/* -------------------------------- the money ------------------------------- */
+
+/**
+ * The branch's cash, per driver.
+ *
+ * No `branchId` is sent and there is no parameter for one. An employee has
+ * exactly one branch and the API reads it off their token, so this screen cannot
+ * be pointed at another branch's till by editing a URL.
+ *
+ * Every figure is aggregated in SQL. The outstanding total in particular must
+ * never be computed here from a page of collections: `limit` caps the page, and
+ * an under-reported debt is the one error on this screen that looks like good
+ * news.
+ */
+export function fetchCashReport(
+  query: { from?: string; to?: string } = {},
+): Promise<BranchFinanceReportDto> {
+  return serverFetch<BranchFinanceReportDto>('/finance/report', {
+    query: {
+      ...(query.from === undefined ? {} : { from: query.from }),
+      ...(query.to === undefined ? {} : { to: query.to }),
+    },
+  });
+}
+
+export function fetchCollections(query: {
+  status?: CodCollectionStatus;
+  courierId?: string;
+  from?: string;
+  page?: number;
+}): Promise<Paginated<CodCollectionDto>> {
+  return serverFetch<Paginated<CodCollectionDto>>('/finance/collections', {
+    query: {
+      ...(query.status === undefined ? {} : { status: query.status }),
+      ...(query.courierId === undefined ? {} : { courierId: query.courierId }),
+      ...(query.from === undefined ? {} : { from: query.from }),
+      page: query.page ?? 1,
+      limit: PAGE_SIZE,
+    },
+  });
+}
+
+export function fetchSettlements(
+  query: { courierId?: string; from?: string; page?: number } = {},
+): Promise<Paginated<CashSettlementDto>> {
+  return serverFetch<Paginated<CashSettlementDto>>('/finance/settlements', {
+    query: {
+      ...(query.courierId === undefined ? {} : { courierId: query.courierId }),
+      ...(query.from === undefined ? {} : { from: query.from }),
+      page: query.page ?? 1,
+      limit: PAGE_SIZE,
+    },
+  });
 }
 
 /**

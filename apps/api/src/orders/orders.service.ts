@@ -9,6 +9,7 @@ import {
   availableActions,
   canCustomerCancel,
   collectsCashOnDelivery,
+  computeDeliveryEarning,
   driverArrivedNotification,
   isDriverStepAlreadyDone,
   orderDeliveredNotification,
@@ -708,11 +709,24 @@ export class OrdersService {
     /** How the saved order is rendered back. Drivers get the redacting mapper. */
     map?: (row: OrderRow) => OrderDto;
   }): Promise<OrderDto> {
+    // Read before the lock is taken, because it is a cached settings read that
+    // touches a different table and holding a row lock across it would serialise
+    // every delivery in the branch behind one cache miss. The figure is only
+    // *used* on a handover; it is fetched unconditionally because asking after
+    // the status is known would mean a round trip inside the transaction.
+    const compensation = await this.settings.driverCompensation();
+
     const committed = await this.prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<
-        Array<{ status: OrderStatus; payment_method: PaymentMethod; total: number }>
+        Array<{
+          status: OrderStatus;
+          payment_method: PaymentMethod;
+          total: number;
+          delivery_fee: number;
+          branch_id: string;
+        }>
       >`
-        SELECT status, payment_method, total
+        SELECT status, payment_method, total, delivery_fee, branch_id
         FROM orders WHERE id = ${params.orderId}::uuid
         FOR UPDATE
       `;
@@ -762,6 +776,15 @@ export class OrdersService {
         note: params.note ?? null,
         cashToCollect: collectsCashOnDelivery(current.payment_method) ? current.total : null,
         deliveryCodeVerified: params.deliveryCodeVerified === true,
+        branchId: current.branch_id,
+        // Computed from the order's own fee and the rate in force at this
+        // instant, then stored. Snapshotted rather than derived on read for the
+        // same reason the VAT rate is: a pay figure that moves when somebody
+        // edits a setting is a pay figure nobody can defend in a dispute.
+        driverEarning: computeDeliveryEarning({
+          deliveryFee: current.delivery_fee,
+          compensation,
+        }),
         now,
       });
 
@@ -945,6 +968,10 @@ export class OrdersService {
       cashToCollect: number | null;
       /** Whether the customer's code was actually spent to get here. */
       deliveryCodeVerified: boolean;
+      /** The order's branch, so a cash record can be filed without a second read. */
+      branchId: string;
+      /** Halalas the business owes the driver for this delivery, at today's rate. */
+      driverEarning: number;
       now: Date;
     },
   ): Promise<AssignedCourier | null> {
@@ -1051,12 +1078,14 @@ export class OrdersService {
       note: string | null;
       cashToCollect: number | null;
       deliveryCodeVerified: boolean;
+      branchId: string;
+      driverEarning: number;
       now: Date;
     },
   ): Promise<void> {
     const leg = await tx.delivery.findUnique({
       where: { orderId: params.orderId },
-      select: { id: true, lastLatitude: true, lastLongitude: true },
+      select: { id: true, courierId: true, lastLatitude: true, lastLongitude: true },
     });
     // A pickup order handed over at the counter. There is no leg, and a delivery
     // proof for a delivery that never happened would be a fiction.
@@ -1071,7 +1100,65 @@ export class OrdersService {
         proofLongitude: leg.lastLongitude,
         recipientNote: params.note,
         codCollectedAmount: params.cashToCollect,
+        driverEarning: params.driverEarning,
         verificationCode: null,
+      },
+    });
+
+    await this.recordCashCollection(tx, { ...params, courierId: leg.courierId });
+  }
+
+  /**
+   * Files the cash the driver is now carrying as a debt to the branch.
+   *
+   * A separate row rather than a column on the order, because the question it
+   * answers is not the order's. `Order.paymentStatus` says whether the business
+   * has been paid; this says which named person is holding the notes, and the
+   * gap between those two is the entire reason a courier operation loses money
+   * quietly. A delivered cash order is delivered, unpaid and owed at the same
+   * time, and a status column has to choose one of the three.
+   *
+   * Written in the same transaction as the delivery, so there is no instant in
+   * which the system believes an order was handed over and has no record of its
+   * cash. The unique index on `orderId` is what makes the pair safe under retry:
+   * if this somehow ran twice the second insert would fail and take the whole
+   * transition with it, rather than filing two claims on one set of notes.
+   *
+   * Nothing is written for a card order. The provider settled it before the
+   * driver touched the bag, so a collection row would be a debt nobody owes -
+   * and it would land on the branch's chase list at midnight.
+   *
+   * An external courier - a leg with no `courierId` - also writes nothing, and
+   * that is not a hole. `courierId` is the column this record is recovered
+   * against; a collection attributed to nobody could never be settled, so it
+   * would sit on the outstanding list forever accusing an empty chair. Cash
+   * taken by a third-party provider is reconciled with that provider, which is
+   * a different arrangement and not this table's business.
+   */
+  private async recordCashCollection(
+    tx: Prisma.TransactionClient,
+    params: {
+      orderId: string;
+      courierId: string | null;
+      branchId: string;
+      cashToCollect: number | null;
+      now: Date;
+    },
+  ): Promise<void> {
+    if (params.cashToCollect === null || params.courierId === null) return;
+
+    await tx.codCollection.create({
+      data: {
+        orderId: params.orderId,
+        branchId: params.branchId,
+        courierId: params.courierId,
+        // Expected and collected are both the order total, and they are both
+        // stored. They are equal on every ordinary handover; the figures are
+        // kept apart so that the day a driver reports a short count there is
+        // somewhere honest to put it, rather than one number that has to lie.
+        expectedAmount: params.cashToCollect,
+        collectedAmount: params.cashToCollect,
+        collectedAt: params.now,
       },
     });
   }

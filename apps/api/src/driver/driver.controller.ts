@@ -12,24 +12,34 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
+  collectionQuerySchema,
   driverEarningsQuerySchema,
   driverOrderActionSchema,
   driverOrderQuerySchema,
   driverShiftSchema,
+  earningsSummaryQuerySchema,
+  settlementQuerySchema,
+  type CashSettlementDto,
+  type CodCollectionDto,
+  type CollectionQuery,
   type DriverEarningsDto,
   type DriverEarningsQuery,
+  type DriverEarningsSummaryDto,
   type DriverOrderActionInput,
   type DriverOrderQuery,
   type DeliveryCodeIssuedDto,
   type DriverProfileDto,
   type DriverShiftInput,
+  type EarningsSummaryQuery,
   type OrderDto,
   type Paginated,
+  type SettlementQuery,
 } from '@jack/contracts';
 
 import { CurrentDriver, CurrentUser, Roles } from '../auth/decorators';
 import { DeliveryVerificationService } from '../orders/delivery-verification.service';
 import { DriverService } from './driver.service';
+import { FinanceService } from '../finance/finance.service';
 import { IdempotencyService } from '../common/idempotency/idempotency.service';
 import { OrdersService } from '../orders/orders.service';
 import { zodBody, zodQuery } from '../common/validation/zod.pipe';
@@ -70,6 +80,7 @@ export class DriverController {
     private readonly drivers: DriverService,
     private readonly orders: OrdersService,
     private readonly verification: DeliveryVerificationService,
+    private readonly finance: FinanceService,
     private readonly idempotency: IdempotencyService,
   ) {}
 
@@ -216,5 +227,66 @@ export class DriverController {
     @Query(zodQuery(driverEarningsQuerySchema)) query: DriverEarningsQuery,
   ): Promise<DriverEarningsDto> {
     return this.orders.earningsForDriver(driver, query);
+  }
+
+  /**
+   * The home screen's three figures, plus the cash in this driver's pocket.
+   *
+   * Declared after `GET earnings` so neither shadows the other, and kept
+   * separate from it rather than replacing it. `GET earnings` answers an
+   * arbitrary range, which is what a driver checking a specific past week
+   * wants; this answers the three windows the app opens on, computed against
+   * Riyadh midnights so "today" is the driver's today and not the container's.
+   *
+   * `cashInHand` is in here and in none of the windows. It is every unsettled
+   * collection they hold whenever it was taken, because that is the figure they
+   * owe the branch tonight.
+   */
+  @Get('earnings/summary')
+  earningsSummary(
+    @CurrentDriver() driver: RequestDriver,
+    @Query(zodQuery(earningsSummaryQuerySchema)) query: EarningsSummaryQuery,
+  ): Promise<DriverEarningsSummaryDto> {
+    return this.finance.summaryForDriver(driver, query.asOf);
+  }
+
+  /* ---------------------------------- cash --------------------------------- */
+
+  /**
+   * The cash this driver has taken, order by order.
+   *
+   * Read-only, and there is no sibling route that writes one. A collection is
+   * filed by the server in the same transaction that marks the order delivered,
+   * so there is nothing for the app to report; and a driver who could edit the
+   * amount afterwards could reduce it, which is the entire reason the figure is
+   * recorded at the moment of handover rather than at the end of a shift.
+   *
+   * `branchId` and `courierId` in the query schema are ignored here - the
+   * service scopes on the session's courier record - so a driver cannot widen
+   * this to another driver's cash by sending either.
+   */
+  @Get('collections')
+  collections(
+    @CurrentDriver() driver: RequestDriver,
+    @Query(zodQuery(collectionQuerySchema)) query: CollectionQuery,
+  ): Promise<Paginated<CodCollectionDto>> {
+    return this.finance.listCollectionsForDriver(driver, query);
+  }
+
+  /**
+   * Receipts. Proof, in the driver's own app, that a branch said the cash was
+   * counted - which is what they need when a figure is disputed weeks later and
+   * the only other record is in a drawer at the branch.
+   *
+   * Read-only for the same reason as above, and more sharply: a settlement is a
+   * branch employee's statement about a count they performed. A driver writing
+   * one would be signing for their own money.
+   */
+  @Get('settlements')
+  settlements(
+    @CurrentDriver() driver: RequestDriver,
+    @Query(zodQuery(settlementQuerySchema)) query: SettlementQuery,
+  ): Promise<Paginated<CashSettlementDto>> {
+    return this.finance.listSettlementsForDriver(driver, query);
   }
 }

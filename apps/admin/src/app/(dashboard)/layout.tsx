@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import {
   Button,
   IconBranches,
+  IconCash,
   IconCategories,
   IconCoupons,
   IconCouriers,
@@ -54,6 +55,10 @@ const SECTIONS = [
       { href: '/orders', label: 'الطلبات', icon: <IconOrders /> },
       { href: '/couriers', label: 'مندوبو التوصيل', icon: <IconCouriers /> },
       { href: '/coupons', label: 'الكوبونات', icon: <IconCoupons /> },
+      // Beside التقارير rather than inside it. A report is read at the end of a
+      // month; cash a driver is still holding is read today, and burying it one
+      // click deeper is how it goes uncounted.
+      { href: '/finance', label: 'النقد والتسويات', icon: <IconCash /> },
       { href: '/reports', label: 'التقارير', icon: <IconReports /> },
     ],
   },

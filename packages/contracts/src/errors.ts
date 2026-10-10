@@ -111,6 +111,23 @@ export const ERROR_CODES = {
   /** Distinct from the above: there is no collected money to give back at all. */
   REFUND_NOT_ALLOWED: 'REFUND_NOT_ALLOWED',
 
+  // cash settlement
+  /**
+   * The driver has no cash outstanding, so there is nothing for a settlement to
+   * be about.
+   *
+   * Almost always a duplicate: the first request settled the cash and the second
+   * - a double tap, or a retry after a timeout - finds nothing left. Answering it
+   * with an empty settlement would file a second record of one count.
+   */
+  NOTHING_TO_SETTLE: 'NOTHING_TO_SETTLE',
+  /**
+   * The cash on this order has already been counted in, or written off. Distinct
+   * from NOTHING_TO_SETTLE, which is about a driver; this is about one order
+   * somebody is trying to move a second time.
+   */
+  COLLECTION_ALREADY_CLOSED: 'COLLECTION_ALREADY_CLOSED',
+
   // infrastructure
   RATE_LIMIT_EXCEEDED: 'RATE_LIMIT_EXCEEDED',
   UPSTREAM_UNAVAILABLE: 'UPSTREAM_UNAVAILABLE',

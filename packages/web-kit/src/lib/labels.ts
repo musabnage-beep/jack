@@ -4,6 +4,7 @@ import {
   transitionRequiresReason,
 } from '@jack/contracts';
 import type {
+  CodCollectionStatus,
   CourierDto,
   DiscountType,
   FulfillmentType,
@@ -121,6 +122,31 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   stc_pay: 'STC Pay',
   wallet: 'المحفظة',
   cod: 'الدفع عند الاستلام',
+};
+
+/**
+ * The life of one order of cash.
+ *
+ * `collected` deliberately does not read "مدفوع". The money exists and the
+ * branch does not have it, which is a different sentence from the one
+ * `PAYMENT_STATUS_LABELS` writes about the order - and the two sit side by side
+ * on the collections list precisely so an employee can see that a delivered
+ * order can be unpaid and that this is not a fault.
+ */
+export const COD_COLLECTION_STATUS_LABELS: Record<CodCollectionStatus, string> = {
+  collected: 'بحوزة المندوب',
+  settled: 'مُسوّى',
+  voided: 'ملغي',
+};
+
+export const COD_COLLECTION_STATUS_TONE: Record<
+  CodCollectionStatus,
+  'warning' | 'success' | 'neutral'
+> = {
+  // A warning, not a neutral: this is the branch's money in somebody's pocket.
+  collected: 'warning',
+  settled: 'success',
+  voided: 'neutral',
 };
 
 export const MOVEMENT_REASON_LABELS: Record<InventoryMovementReason, string> = {

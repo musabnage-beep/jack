@@ -13,6 +13,7 @@ import { RolesGuard } from './auth/roles.guard';
 import { CartModule } from './cart/cart.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { DriverModule } from './driver/driver.module';
+import { FinanceModule } from './finance/finance.module';
 import { HealthModule } from './health/health.module';
 import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { InventoryModule } from './inventory/inventory.module';
@@ -57,6 +58,9 @@ import { UsersModule } from './users/users.module';
     // Already pulled in by OrdersModule, which announces the window opening and
     // closing. Named here as well because it owns routes of its own.
     TrackingModule,
+    // Before DriverModule, which imports it to serve a driver their own
+    // earnings from the same service the branch's report is built on.
+    FinanceModule,
     DriverModule,
     PaymentsModule,
     HealthModule,
