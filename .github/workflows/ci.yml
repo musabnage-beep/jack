@@ -59,6 +59,13 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # Before anything reads the API's types. Prisma's client is generated
+      # code, not checked-in code, and without it every model resolves to `any`
+      # - which does not fail the typecheck, it fails the *lint*, as thousands
+      # of `no-unsafe-member-access` errors that say nothing about the code.
+      - name: Generate Prisma client
+        run: pnpm --filter @jack/api db:generate
+
       - name: Format check
         run: pnpm format:check
 
@@ -75,14 +82,21 @@ jobs:
         run: pnpm build
 
   flutter:
-    name: Flutter customer app
+    name: Flutter ${{ matrix.app }} app
     runs-on: ubuntu-latest
+
+    # Both apps, or the one without a job is the one that breaks. They share no
+    # code, so they are independent jobs rather than sequential steps.
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [customer, driver]
 
     # Not a pnpm workspace member: Dart has its own toolchain and lockfile, so
     # it gets a job of its own rather than a turbo task that would shell out.
     defaults:
       run:
-        working-directory: apps/customer
+        working-directory: apps/${{ matrix.app }}
 
     steps:
       - uses: actions/checkout@v4
