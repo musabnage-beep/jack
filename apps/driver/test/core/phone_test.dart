@@ -50,6 +50,28 @@ void main() {
     });
   });
 
+  group('formatSaudiPhoneLtr', () {
+    // The leading `+` is bidi-neutral, so in the Arabic paragraphs this app is
+    // made of it is handed to the surrounding direction and the number renders
+    // as `966 51 234 5678+`. A driver reading that out to a dispatcher gets it
+    // wrong, so the number is wrapped in an isolate wherever the page's own
+    // direction lays it out.
+    test('wraps the readable number in an LTR isolate', () {
+      expect(
+        formatSaudiPhoneLtr('+966512345678'),
+        '\u2066+966 51 234 5678\u2069',
+      );
+    });
+
+    test('the isolate is invisible, so the number still reads as itself', () {
+      final String isolated = formatSaudiPhoneLtr('+966512345678');
+      expect(
+        isolated.replaceAll('\u2066', '').replaceAll('\u2069', ''),
+        formatSaudiPhone('+966512345678'),
+      );
+    });
+  });
+
   test('dialable strips only the punctuation a dialer chokes on', () {
     expect(dialable('+966 51 234 5678'), '+966512345678');
   });

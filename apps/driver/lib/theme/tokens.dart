@@ -1,9 +1,14 @@
-/// The design tokens, mirrored from `packages/tokens`.
+/// The design tokens for the driver app.
 ///
-/// The dashboards read those values through Tailwind; Dart cannot, so they are
-/// transcribed here. The values must stay identical to the customer app's copy -
-/// a purple that is one shade off on one of the two phones is the kind of drift
-/// nobody reports and everybody notices.
+/// These deliberately diverge from `packages/tokens`, which is purple and still
+/// dresses the customer app and both dashboards. The driver app is Jack Market
+/// green: it is a tool for staff rather than a storefront, it is the only Jack
+/// surface a driver ever sees, and a driver glancing at a phone on a motorbike
+/// should know from the colour alone which app is open.
+///
+/// Within this file the greens are one family on purpose. They are separated by
+/// weight and by surface rather than by hue, because a driver reading a screen
+/// in direct sun resolves "filled or tinted" far sooner than "which green".
 library;
 
 import 'package:flutter/widgets.dart';
@@ -12,37 +17,53 @@ import 'package:flutter/widgets.dart';
 /// widgets read [JackColors] instead, which names roles rather than colours.
 abstract final class Palette {
   static const Color white = Color(0xFFFFFFFF);
-  static const Color softBackground = Color(0xFFF8F6FC);
-  static const Color primaryPurple = Color(0xFF6D28D9);
-  static const Color secondaryPurple = Color(0xFF7C3AED);
-  static const Color lavender = Color(0xFFA78BFA);
-  static const Color lightLavender = Color(0xFFEDE9FE);
-  static const Color darkText = Color(0xFF171322);
-  static const Color secondaryText = Color(0xFF6B6575);
-  static const Color success = Color(0xFF16A34A);
+  static const Color softBackground = Color(0xFFF4F7F5);
+
+  /// The button green. Every forward action in a delivery wears this.
+  static const Color primaryGreen = Color(0xFF16A34A);
+  static const Color primaryGreenPressed = Color(0xFF15803D);
+
+  /// The header green. App bars, the home banner and the account banner are
+  /// filled with it, which is what makes a Jack screen recognisable at a
+  /// glance from a pocket.
+  static const Color brandGreenDark = Color(0xFF0B4F2C);
+  static const Color brandGreenDarker = Color(0xFF083B21);
+
+  /// The soft green the references use behind totals and settled figures.
+  static const Color brandGreenSurface = Color(0xFFE8F6EC);
+
+  static const Color darkText = Color(0xFF16211C);
+  static const Color secondaryText = Color(0xFF5F6B64);
   static const Color warning = Color(0xFFF59E0B);
   static const Color error = Color(0xFFDC2626);
 
-  static const Color neutral50 = Color(0xFFFAFAFB);
-  static const Color neutral100 = Color(0xFFF2F1F5);
-  static const Color neutral200 = Color(0xFFE4E2E9);
-  static const Color neutral300 = Color(0xFFCFCCD6);
-  static const Color neutral400 = Color(0xFFA8A3B2);
-  static const Color neutral500 = Color(0xFF807A8C);
-  static const Color neutral600 = Color(0xFF5C5768);
-  static const Color neutral700 = Color(0xFF413D4B);
-  static const Color neutral800 = Color(0xFF2A2733);
-  static const Color neutral900 = Color(0xFF171322);
+  /// Deliberately the deeper green, not [primaryGreen]. A delivered badge sits
+  /// inches from a green action button, and "this is done" must not read as
+  /// "press this".
+  static const Color success = Color(0xFF15803D);
 
-  static const Color successSurface = Color(0xFFE8F6EC);
+  /// Neutrals carry a faint green cast so a white card on the page background
+  /// does not look like a colour mistake beside the brand.
+  static const Color neutral50 = Color(0xFFFAFBFA);
+  static const Color neutral100 = Color(0xFFF1F4F2);
+  static const Color neutral200 = Color(0xFFE2E7E4);
+  static const Color neutral300 = Color(0xFFCBD3CE);
+  static const Color neutral400 = Color(0xFFA3AEA8);
+  static const Color neutral500 = Color(0xFF78857E);
+  static const Color neutral600 = Color(0xFF5F6B64);
+  static const Color neutral700 = Color(0xFF46504A);
+  static const Color neutral800 = Color(0xFF2B332E);
+  static const Color neutral900 = Color(0xFF16211C);
+
+  static const Color successSurface = Color(0xFFDCF3E4);
   static const Color warningSurface = Color(0xFFFEF3E2);
   static const Color errorSurface = Color(0xFFFDECEC);
-  static const Color infoSurface = Color(0xFFEDE9FE);
+  static const Color infoSurface = Color(0xFFE8F6EC);
 
   /// Used when a status colour has to carry text on its own tinted surface.
-  /// [success], [warning] and [error] are the brand values and do not clear
-  /// 4.5:1 as text; these darker cousins do.
-  static const Color successStrong = Color(0xFF12803B);
+  /// [warning] and [error] are the brand values and do not clear 4.5:1 as text;
+  /// these darker cousins do. [success] is already dark enough to be its own.
+  static const Color successStrong = Color(0xFF0F6B32);
   static const Color warningStrong = Color(0xFF8A5200);
   static const Color errorStrong = Color(0xFFB91C1C);
 }

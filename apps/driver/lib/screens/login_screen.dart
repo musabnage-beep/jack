@@ -88,7 +88,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: Space.xl5),
+                      const SizedBox(height: Space.xl4),
+                      // Only when the server ended the session, and only until
+                      // the driver signs in again.
+                      if (context.watch<SessionController>().expired)
+                        const _ExpiredNotice(),
+                      const SizedBox(height: Space.xl),
                       if (_login.step == LoginStep.phone)
                         _PhoneStep(
                           controller: _phone,
@@ -245,6 +250,44 @@ class _CodeStep extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Why this screen appeared without being asked for.
+///
+/// A revoked or expired refresh token drops the driver here mid-shift. Without a
+/// line explaining it, the app looks like it crashed and lost their deliveries,
+/// and the driver phones the branch to ask what happened to the order they were
+/// halfway through. Nothing was lost: the orders are on the server and signing
+/// in again brings them back, which is exactly what this says.
+class _ExpiredNotice extends StatelessWidget {
+  const _ExpiredNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors c = context.colors;
+
+    return Container(
+      padding: const EdgeInsets.all(Space.md),
+      decoration: BoxDecoration(
+        color: c.warningSurface,
+        borderRadius: BorderRadius.circular(Radii.sm),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.lock_clock_outlined, size: 18, color: c.warning),
+          const SizedBox(width: Space.sm),
+          Expanded(
+            child: Text(
+              'انتهت صلاحية الجلسة. سجّل الدخول مرة أخرى؛ طلباتك محفوظة.',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: c.warning),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

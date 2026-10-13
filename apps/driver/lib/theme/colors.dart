@@ -25,6 +25,9 @@ class JackColors extends ThemeExtension<JackColors> {
     required this.onPrimarySurface,
     required this.secondary,
     required this.accent,
+    required this.brandHeader,
+    required this.onBrandHeader,
+    required this.onBrandHeaderMuted,
     required this.textPrimary,
     required this.textSecondary,
     required this.textTertiary,
@@ -62,8 +65,20 @@ class JackColors extends ThemeExtension<JackColors> {
   final Color onPrimarySurface;
   final Color secondary;
 
-  /// Decorative only. Lavender fails 4.5:1 on white, so it is never text.
+  /// Decorative only. The pale brand tint fails 4.5:1 on white, so it is never
+  /// text.
   final Color accent;
+
+  /// The filled green behind an app bar or a banner. Deep enough to carry white
+  /// text at 4.5:1, which [primary] is not: a white label on the button green
+  /// lands near 3:1 and a driver reading it outdoors is the person who would
+  /// find out.
+  final Color brandHeader;
+  final Color onBrandHeader;
+
+  /// The second line on a filled header - a role under a name, a number under a
+  /// title. Dimmed, but still clears 4.5:1 on [brandHeader].
+  final Color onBrandHeaderMuted;
 
   final Color textPrimary;
   final Color textSecondary;
@@ -101,14 +116,17 @@ class JackColors extends ThemeExtension<JackColors> {
     backgroundSoft: Palette.softBackground,
     surface: Palette.white,
     surfaceMuted: Palette.neutral50,
-    primary: Palette.primaryPurple,
-    primaryPressed: Color(0xFF4C1D95),
+    primary: Palette.primaryGreen,
+    primaryPressed: Palette.primaryGreenPressed,
     primaryDisabled: Palette.neutral200,
     onPrimary: Palette.white,
-    primarySurface: Palette.lightLavender,
-    onPrimarySurface: Color(0xFF4C1D95),
-    secondary: Palette.secondaryPurple,
-    accent: Palette.lavender,
+    primarySurface: Palette.brandGreenSurface,
+    onPrimarySurface: Palette.brandGreenDark,
+    secondary: Palette.primaryGreenPressed,
+    accent: Palette.brandGreenSurface,
+    brandHeader: Palette.brandGreenDark,
+    onBrandHeader: Palette.white,
+    onBrandHeaderMuted: Color(0xFFBFE3CC),
     textPrimary: Palette.darkText,
     textSecondary: Palette.secondaryText,
     textTertiary: Palette.neutral500,
@@ -116,8 +134,8 @@ class JackColors extends ThemeExtension<JackColors> {
     border: Palette.neutral200,
     borderStrong: Palette.neutral500,
     divider: Palette.neutral200,
-    focusRing: Palette.secondaryPurple,
-    success: Palette.successStrong,
+    focusRing: Palette.primaryGreenPressed,
+    success: Palette.success,
     onSuccess: Palette.white,
     successSurface: Palette.successSurface,
     warning: Palette.warningStrong,
@@ -126,10 +144,10 @@ class JackColors extends ThemeExtension<JackColors> {
     error: Palette.errorStrong,
     onError: Palette.white,
     errorSurface: Palette.errorSurface,
-    info: Palette.primaryPurple,
+    info: Palette.brandGreenDark,
     onInfo: Palette.white,
     infoSurface: Palette.infoSurface,
-    overlay: Color(0x7A171322),
+    overlay: Color(0x7A16211C),
     skeleton: Palette.neutral100,
   );
 
@@ -137,40 +155,43 @@ class JackColors extends ThemeExtension<JackColors> {
   /// happens to become; these are the tonal variants the token package asserts
   /// contrast on separately.
   static const JackColors dark = JackColors(
-    background: Color(0xFF121016),
-    backgroundSoft: Color(0xFF17141D),
-    surface: Color(0xFF1D1926),
-    surfaceMuted: Color(0xFF241F2F),
-    primary: Color(0xFFB79CF7),
-    primaryPressed: Color(0xFFA78BFA),
-    primaryDisabled: Color(0xFF3A3348),
-    onPrimary: Color(0xFF1B1226),
-    primarySurface: Color(0xFF2E2544),
-    onPrimarySurface: Color(0xFFDDD1FB),
-    secondary: Color(0xFFA78BFA),
-    accent: Color(0xFFC4B0F9),
-    textPrimary: Color(0xFFF4F2F8),
-    textSecondary: Color(0xFFB9B3C6),
-    textTertiary: Color(0xFF918AA1),
-    textDisabled: Color(0xFF6A6479),
-    border: Color(0xFF332D42),
-    borderStrong: Color(0xFF6E6684),
-    divider: Color(0xFF332D42),
-    focusRing: Color(0xFFC4B0F9),
+    background: Color(0xFF101512),
+    backgroundSoft: Color(0xFF141A16),
+    surface: Color(0xFF192019),
+    surfaceMuted: Color(0xFF1F2821),
+    primary: Color(0xFF4ADE80),
+    primaryPressed: Color(0xFF86EFAC),
+    primaryDisabled: Color(0xFF324036),
+    onPrimary: Color(0xFF07240F),
+    primarySurface: Color(0xFF1B3626),
+    onPrimarySurface: Color(0xFFBBF7D0),
+    secondary: Color(0xFF86EFAC),
+    accent: Color(0xFF1B3626),
+    brandHeader: Color(0xFF0C3A21),
+    onBrandHeader: Color(0xFFF1F7F3),
+    onBrandHeaderMuted: Color(0xFFA7CDB7),
+    textPrimary: Color(0xFFF1F7F3),
+    textSecondary: Color(0xFFB4C2BA),
+    textTertiary: Color(0xFF8C9A92),
+    textDisabled: Color(0xFF64726A),
+    border: Color(0xFF2C3730),
+    borderStrong: Color(0xFF66766C),
+    divider: Color(0xFF2C3730),
+    focusRing: Color(0xFF86EFAC),
     success: Color(0xFF4ADE80),
-    onSuccess: Color(0xFF0A2814),
-    successSurface: Color(0xFF16301F),
+    onSuccess: Color(0xFF07240F),
+    successSurface: Color(0xFF14301F),
     warning: Color(0xFFFBBF24),
     onWarning: Color(0xFF2A1B00),
     warningSurface: Color(0xFF33260C),
     error: Color(0xFFF87171),
     onError: Color(0xFF2C0A0A),
     errorSurface: Color(0xFF361A1A),
-    info: Color(0xFFB79CF7),
-    onInfo: Color(0xFF1B1226),
-    infoSurface: Color(0xFF2E2544),
+    info: Color(0xFF4ADE80),
+    onInfo: Color(0xFF07240F),
+    infoSurface: Color(0xFF1B3626),
     overlay: Color(0xA3000000),
-    skeleton: Color(0xFF241F2F),
+    skeleton: Color(0xFF1F2821),
   );
 
   @override
@@ -187,6 +208,9 @@ class JackColors extends ThemeExtension<JackColors> {
     Color? onPrimarySurface,
     Color? secondary,
     Color? accent,
+    Color? brandHeader,
+    Color? onBrandHeader,
+    Color? onBrandHeaderMuted,
     Color? textPrimary,
     Color? textSecondary,
     Color? textTertiary,
@@ -222,6 +246,9 @@ class JackColors extends ThemeExtension<JackColors> {
     onPrimarySurface: onPrimarySurface ?? this.onPrimarySurface,
     secondary: secondary ?? this.secondary,
     accent: accent ?? this.accent,
+    brandHeader: brandHeader ?? this.brandHeader,
+    onBrandHeader: onBrandHeader ?? this.onBrandHeader,
+    onBrandHeaderMuted: onBrandHeaderMuted ?? this.onBrandHeaderMuted,
     textPrimary: textPrimary ?? this.textPrimary,
     textSecondary: textSecondary ?? this.textSecondary,
     textTertiary: textTertiary ?? this.textTertiary,
@@ -266,6 +293,13 @@ class JackColors extends ThemeExtension<JackColors> {
       )!,
       secondary: Color.lerp(secondary, other.secondary, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
+      brandHeader: Color.lerp(brandHeader, other.brandHeader, t)!,
+      onBrandHeader: Color.lerp(onBrandHeader, other.onBrandHeader, t)!,
+      onBrandHeaderMuted: Color.lerp(
+        onBrandHeaderMuted,
+        other.onBrandHeaderMuted,
+        t,
+      )!,
       textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
       textTertiary: Color.lerp(textTertiary, other.textTertiary, t)!,

@@ -29,16 +29,27 @@ import '../theme/tokens.dart';
 /// time and the navigation button all live in text on the card around it, so a
 /// driver whose map will not load can still do the delivery.
 class DeliveryMap extends StatefulWidget {
-  const DeliveryMap({required this.view, super.key});
+  const DeliveryMap({
+    required this.view,
+    this.height = kInlineMapHeight,
+    this.borderRadius = Radii.cardRadius,
+    super.key,
+  });
 
   final DeliveryMapView view;
+
+  /// Null fills whatever box the parent gives it, which is how the full-screen
+  /// map is built. The default is the inline card's height.
+  final double? height;
+
+  final BorderRadius borderRadius;
 
   @override
   State<DeliveryMap> createState() => _DeliveryMapState();
 }
 
 /// Tall enough to show a turn, short enough to leave the address on screen.
-const double _mapHeight = 220;
+const double kInlineMapHeight = 220;
 
 /// The zoom used when there is exactly one point, because a box of zero size
 /// makes `newLatLngBounds` zoom to maximum - a street name and no context.
@@ -91,9 +102,9 @@ class _DeliveryMapState extends State<DeliveryMap> {
     if (points.isEmpty) return const SizedBox.shrink();
 
     return ClipRRect(
-      borderRadius: Radii.cardRadius,
+      borderRadius: widget.borderRadius,
       child: SizedBox(
-        height: _mapHeight,
+        height: widget.height,
         width: double.infinity,
         child: GoogleMap(
           initialCameraPosition: CameraPosition(

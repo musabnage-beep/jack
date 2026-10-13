@@ -155,7 +155,9 @@ class _Channels extends StatelessWidget {
               title: 'اتصال بالدعم',
               // Formatted for reading, dialled from the raw value. The two are
               // different strings and only one of them belongs in a `tel:` URI.
-              subtitle: formatSaudiPhone(phone),
+              // Isolated, because this subtitle is laid out right-to-left and a
+              // bare `+966…` renders its plus on the wrong end there.
+              subtitle: formatSaudiPhoneLtr(phone),
               onTap: () => unawaited(
                 _launch(
                   context,
