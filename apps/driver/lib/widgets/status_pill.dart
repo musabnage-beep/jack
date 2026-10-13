@@ -47,6 +47,11 @@ class OrderStatusPill extends StatelessWidget {
           color: foreground,
           fontWeight: FontWeight.w600,
         ),
+        // Only ever reached on a narrow handset at a large text size, where the
+        // alternative is the pill painting over the edge of the card it sits
+        // in. The colour still carries the status when the word cannot.
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
     );
   }

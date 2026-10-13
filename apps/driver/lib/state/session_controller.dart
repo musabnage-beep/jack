@@ -33,6 +33,17 @@ class SessionController extends ChangeNotifier {
   AuthUser? _user;
   AuthUser? get user => _user;
 
+  bool _expired = false;
+
+  /// Whether this driver was signed out rather than signing out.
+  ///
+  /// The login screen says so. Without it, a driver whose refresh token was
+  /// revoked mid-shift is dropped onto a phone-number field with no explanation
+  /// and concludes the app has lost their work - which is the call to the branch
+  /// this flag exists to prevent. Never set by [signOut]: a deliberate exit
+  /// needs no apology.
+  bool get expired => _expired;
+
   bool get isAuthenticated => _status == SessionStatus.authenticated;
 
   /// Restores a stored session at launch and confirms it with the server.
@@ -63,15 +74,22 @@ class SessionController extends ChangeNotifier {
         _set(SessionStatus.authenticated, _user);
         return;
       }
+      // A stored token the server refused. The driver did not do this, so the
+      // login screen explains itself rather than appearing out of nowhere.
+      _expired = true;
       await _auth.logout();
       _set(SessionStatus.anonymous, null);
     }
   }
 
   /// Adopts a session the login flow has just obtained.
-  void adopt(AuthUser user) => _set(SessionStatus.authenticated, user);
+  void adopt(AuthUser user) {
+    _expired = false;
+    _set(SessionStatus.authenticated, user);
+  }
 
   Future<void> signOut() async {
+    _expired = false;
     await _auth.logout();
     _set(SessionStatus.anonymous, null);
   }
@@ -79,7 +97,10 @@ class SessionController extends ChangeNotifier {
   /// The server rejected the refresh token outright - expired past its thirty
   /// days, revoked by an administrator, or replayed. Tokens are already cleared
   /// by the time this runs.
-  void _onSessionLost() => _set(SessionStatus.anonymous, null);
+  void _onSessionLost() {
+    _expired = true;
+    _set(SessionStatus.anonymous, null);
+  }
 
   void _set(SessionStatus status, AuthUser? user) {
     if (_status == status && _user == user) return;

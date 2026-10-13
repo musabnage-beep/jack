@@ -3,37 +3,39 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api/api_exception.dart';
 import '../core/dates.dart';
 import '../core/delivery_code.dart';
 import '../core/distance.dart';
+import '../core/handoff.dart';
 import '../core/money.dart';
 import '../core/phone.dart';
 import '../core/tracking/route_rules.dart';
-import '../core/tracking/tracking_rules.dart';
 import '../data/orders_repository.dart';
-import '../data/tracking_repository.dart';
 import '../models/delivery_issue.dart';
 import '../models/delivery_route.dart';
 import '../models/enums.dart';
-import '../models/location_fix.dart';
 import '../models/order.dart';
 import '../models/paginated.dart';
 import '../state/async_value.dart';
 import '../state/orders_controller.dart';
 import '../state/shift_controller.dart';
-import '../state/tracking_controller.dart';
 import '../theme/colors.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
+import '../widgets/brand_chrome.dart';
 import '../widgets/delivery_map.dart';
 import '../widgets/error_view.dart';
 import '../widgets/order_card.dart';
+import '../widgets/panels.dart';
 import '../widgets/report_issue_sheet.dart';
+import '../widgets/route_watch.dart';
 import '../widgets/status_pill.dart';
+import '../widgets/status_timeline.dart';
 import '../widgets/tracking_banner.dart';
+import 'delivery_map_screen.dart';
+import 'delivery_success_screen.dart';
 
 /// One order, and the single next thing the driver can do about it.
 ///
@@ -169,6 +171,20 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     }
 
     setState(() => _order = AsyncValue<Order>.data(updated));
+
+    // The receipt, and only for the step that ends the delivery. A driver who
+    // has typed a code at a door needs the server's "yes" before they walk
+    // away, and the other steps already answer that by relabelling the button
+    // in front of them.
+    if (action == DriverOrderAction.markDelivered &&
+        updated.status == OrderStatus.delivered) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (BuildContext _) => DeliverySuccessScreen(order: updated),
+          fullscreenDialog: true,
+        ),
+      );
+    }
   }
 
   @override
@@ -176,8 +192,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final Order? order = _order.valueOrNull;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(order?.orderNumber ?? 'الطلب'),
+      appBar: BrandAppBar(
+        title: 'الطلب',
+        // The number under the title rather than as it. "الطلب" tells a driver
+        // which screen they are on; the number is the thing they read out to
+        // the packer, and it belongs in the small tabular line beneath.
+        subtitle: order?.orderNumber,
         actions: <Widget>[
           // In the bar and not in the action bar below, which carries the one
           // step that moves the delivery forward. A report is not a step, and
@@ -281,6 +301,14 @@ class _Body extends StatelessWidget {
           _NoteCard(note: order.notes!),
         ],
 
+        // The record of what the branch has already been told, under the things
+        // the driver acts on. A driver who cannot tell whether their "استلمت
+        // الطلب" landed phones the branch to ask; this answers that without a
+        // call, and it is reference rather than work, so it sits below the
+        // address and not above it.
+        const SizedBox(height: Space.lg),
+        SectionCard(title: 'مسار الطلب', child: StatusTimeline(order.status)),
+
         // Above the items, because a driver who has already reported something
         // opens this screen to find out what came back - and a reply that sat
         // under a list of groceries would be a reply they never read.
@@ -297,8 +325,9 @@ class _Body extends StatelessWidget {
           _NoteCard(note: order.cancellationReason!, icon: Icons.info_outline),
         ],
 
-        // Room for the action bar, which floats over the bottom of the list.
-        const SizedBox(height: Space.xl2),
+        // Breathing room above the action tray, so the last card does not sit
+        // flush against the hairline.
+        const SizedBox(height: Space.lg),
       ],
     );
   }
@@ -323,200 +352,128 @@ class _SummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final String? branch = branchName;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(Space.lg),
-        child: Column(
-          children: <Widget>[
-            _DetailRow(label: 'رقم الطلب', value: order.orderNumber),
-            const SizedBox(height: Space.sm),
-            _DetailRow(
-              label: 'وقت الطلب',
-              value: formatDateTime(order.placedAt),
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          InfoRow(
+            icon: Icons.receipt_long_outlined,
+            label: 'رقم الطلب',
+            value: order.orderNumber,
+          ),
+          const SizedBox(height: Space.lg),
+          InfoRow(
+            icon: Icons.schedule_outlined,
+            label: 'وقت الطلب',
+            value: formatDateTime(order.placedAt),
+          ),
+          if (branch != null) ...<Widget>[
+            const SizedBox(height: Space.lg),
+            // The one row that is Jack rather than the customer, tinted so the
+            // driver's eye finds "where do I collect this" without reading.
+            InfoRow(
+              icon: Icons.storefront_outlined,
+              label: 'الاستلام من',
+              value: branch,
+              tinted: true,
             ),
-            if (branch != null) ...<Widget>[
-              const SizedBox(height: Space.sm),
-              _DetailRow(label: 'الاستلام من', value: branch),
-            ],
-            const SizedBox(height: Space.sm),
-            _DetailRow(label: 'الحالة', value: order.status.label),
           ],
-        ),
+        ],
       ),
     );
   }
 }
 
-/// A label on one side and its value on the other, both on one line.
-class _DetailRow extends StatelessWidget {
-  const _DetailRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final JackColors c = context.colors;
-    final TextTheme text = Theme.of(context).textTheme;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(label, style: text.bodySmall?.copyWith(color: c.textSecondary)),
-        const SizedBox(width: Space.md),
-        Expanded(
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            style: text.bodyMedium?.copyWith(fontFeatures: tabularFigures),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// How often the route is re-read while the driver is on the road.
-///
-/// Thirty seconds, which is the server's own recompute floor: asking faster buys
-/// the same cached answer back, and asking slower would let the route age past the
-/// sixty seconds `remainingSeconds` will count down from, blanking the arrival
-/// time between reads for no reason.
-const Duration kRoutePollInterval = Duration(seconds: 30);
-
 /// The map, the arrival time and the distance - or the reason there is none.
 ///
-/// Three sources feed it, and which one answers which question matters:
-///
-/// * The **destination** is the address snapshot already on this screen, not the
-///   `destination` field the tracking endpoint also returns. It is the address the
-///   order is being delivered to, it is on the phone before any network read, and
-///   validating it here means a driver in a lift is told the coordinates are
-///   unusable rather than being shown a blank card.
-/// * The **driver's position** is the fix this phone's own chip produced, taken
-///   from [TrackingController]. It is fresher than the server's copy and still
-///   true when the network is not.
-/// * The **route, the distance and the arrival time** are the server's, because
-///   they are the only part the phone cannot work out. Nothing here measures a
-///   straight line and calls it a distance.
-class _RouteCard extends StatefulWidget {
+/// A preview rather than the map: 220 logical pixels is enough to see which way
+/// the journey goes while the address stays on screen, and tapping it opens the
+/// full-screen version for the driver who wants to read a street name. The
+/// polling behind both is [RouteWatch], so the two can never show different
+/// distances to the same door.
+class _RouteCard extends StatelessWidget {
   const _RouteCard({required this.order, required this.address});
 
   final Order order;
   final DeliveryAddress address;
 
   @override
-  State<_RouteCard> createState() => _RouteCardState();
+  Widget build(BuildContext context) {
+    return RouteWatch(
+      order: order,
+      destination: Coordinates(
+        latitude: address.latitude,
+        longitude: address.longitude,
+      ),
+      builder: (BuildContext context, DeliveryMapView view, bool asked) {
+        // No pins, no picture, and so nothing to expand into. The reason is
+        // still worth a card: it is what sends the driver to the written
+        // address instead of waiting for a map.
+        final bool hasMap = view.framed.isNotEmpty;
+
+        return Card(
+          // The map runs to the card's edges, so the corners have to be cut by
+          // the card rather than guessed at by the platform view inside it.
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              if (hasMap)
+                Stack(
+                  children: <Widget>[
+                    DeliveryMap(view: view),
+                    // Over the map rather than beside it, because the map is
+                    // already the width of the card and a button under it would
+                    // push the address further down the screen.
+                    PositionedDirectional(
+                      top: Space.sm,
+                      end: Space.sm,
+                      child: _ExpandMapButton(order: order, address: address),
+                    ),
+                  ],
+                ),
+              Padding(
+                padding: const EdgeInsets.all(Space.lg),
+                child: _RouteFacts(view: view, asked: asked),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }
 
-class _RouteCardState extends State<_RouteCard> {
-  /// Null until a read has answered.
-  ///
-  /// Deliberately distinct from an unavailable route: "we have not asked" is not
-  /// a failure, and the card shows no arrival line at all in that state rather
-  /// than a reason it was never given.
-  RouteOutcome? _route;
+/// Opens the full-screen map.
+///
+/// A plain icon on a solid chip rather than a transparent one: it sits over
+/// satellite imagery and a road, and an outline button there is a button a
+/// driver cannot find in sunlight.
+class _ExpandMapButton extends StatelessWidget {
+  const _ExpandMapButton({required this.order, required this.address});
 
-  Timer? _poll;
-
-  @override
-  void initState() {
-    super.initState();
-    _schedule();
-  }
-
-  @override
-  void didUpdateWidget(_RouteCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.order.status.isTracked != widget.order.status.isTracked) {
-      _schedule();
-    }
-  }
-
-  @override
-  void dispose() {
-    _poll?.cancel();
-    super.dispose();
-  }
-
-  /// Asks for a route only inside the tracking window.
-  ///
-  /// Outside it the server holds no origin fix for this driver and would answer
-  /// `no_origin` every thirty seconds for as long as the screen is open. The card
-  /// still draws - the destination pin is exactly what a driver who has not set
-  /// off wants - it simply does not ask for an arrival time nobody can compute.
-  ///
-  /// The same call closes the poll again when the delivery ends, so a delivered,
-  /// cancelled or reassigned order stops asking rather than keeping a timer alive
-  /// behind a screen the driver has stopped looking at.
-  void _schedule() {
-    _poll?.cancel();
-    _poll = null;
-
-    if (!widget.order.status.isTracked) {
-      // Drops the route with the window. Keeping it would leave a countdown
-      // running on a delivery that is over.
-      if (_route != null) setState(() => _route = null);
-      return;
-    }
-
-    unawaited(_load());
-    _poll = Timer.periodic(kRoutePollInterval, (Timer _) => unawaited(_load()));
-  }
-
-  Future<void> _load() async {
-    final TrackingRepository tracking = context.read<TrackingRepository>();
-    try {
-      final RouteOutcome route = await tracking.routeFor(widget.order.id);
-      if (!mounted) return;
-      setState(() => _route = route);
-    } on ApiException catch (_) {
-      if (!mounted) return;
-      // Our own network rather than the provider's, and from here the app cannot
-      // tell which. `unknown` is the one reason that blames nothing specific,
-      // which is the honest thing to show for a question that never arrived.
-      setState(
-        () => _route = const RouteUnavailable(RouteUnavailableReason.unknown),
-      );
-    }
-  }
+  final Order order;
+  final DeliveryAddress address;
 
   @override
   Widget build(BuildContext context) {
-    final TrackingController tracking = context.watch<TrackingController>();
+    final JackColors c = context.colors;
 
-    // Only this order's fix. The controller samples one delivery at a time, and
-    // reading its position while it is tracking a different one would pin the
-    // driver on the wrong map.
-    final LocationFix? fix = tracking.orderId == widget.order.id
-        ? tracking.latest
-        : null;
-
-    final DeliveryMapView view = DeliveryMapView.of(
-      destination: Coordinates(
-        latitude: widget.address.latitude,
-        longitude: widget.address.longitude,
-      ),
-      driver: fix == null
-          ? null
-          : Coordinates(latitude: fix.latitude, longitude: fix.longitude),
-      route: _route ?? const RouteUnavailable(RouteUnavailableReason.unknown),
-      now: DateTime.now(),
-    );
-
-    return Card(
-      // The map runs to the card's edges, so the corners have to be cut by the
-      // card rather than guessed at by the platform view inside it.
+    return Material(
+      color: c.surface,
+      shape: const CircleBorder(),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          DeliveryMap(view: view),
-          Padding(
-            padding: const EdgeInsets.all(Space.lg),
-            child: _RouteFacts(view: view, asked: _route != null),
+      child: IconButton(
+        onPressed: () => unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (BuildContext _) =>
+                  DeliveryMapScreen(order: order, address: address),
+            ),
           ),
-        ],
+        ),
+        tooltip: 'تكبير الخريطة',
+        icon: const Icon(Icons.open_in_full_rounded, size: 20),
       ),
     );
   }
@@ -623,7 +580,7 @@ class _Line extends StatelessWidget {
   );
 }
 
-/// Where it goes, who receives it, and the three ways to act on it.
+/// Where it goes, who receives it, and the two ways to act on it.
 ///
 /// Turn-by-turn is handed to whatever map app the handset has installed rather
 /// than driven from inside this app. The map above this card is read-only for that
@@ -647,123 +604,50 @@ class _AddressCard extends StatelessWidget {
   /// is the same rule arriving at the widget rather than a second one.
   final String? callablePhone;
 
-  Future<void> _call(BuildContext context, String phone) async {
-    await _launch(
-      context,
-      Uri(scheme: 'tel', path: dialable(phone)),
-      'لا يوجد تطبيق اتصال على هذا الجهاز.',
-    );
-  }
-
-  /// Hands the destination to the installed map app.
-  ///
-  /// Coordinates when they are usable, and only then. A saved location that fails
-  /// validation - an unset column that arrived as (0, 0), a point in another
-  /// country - is not handed over as a pin, because a map app told to navigate to
-  /// the Atlantic will do exactly that and say nothing.
-  ///
-  /// The fallback is a *search* for the written address, which is a different
-  /// thing from a destination: `geo:0,0?q=...` is the documented form for "look
-  /// this up", the zeros are the scheme's placeholder rather than a place, and the
-  /// driver gets a list of candidates to choose from instead of a confident route
-  /// to nowhere. It is only reached when there is no coordinate to prefer.
-  Future<void> _navigate(BuildContext context) async {
-    final Coordinates destination = Coordinates(
-      latitude: address.latitude,
-      longitude: address.longitude,
-    );
-
-    final Uri target;
-    if (isServiceableCoordinate(destination)) {
-      // The query repeats the coordinates so apps that ignore the path still
-      // land on the right point.
-      final String point = '${address.latitude},${address.longitude}';
-      target = Uri.parse('geo:$point?q=$point');
-    } else {
-      target = Uri.parse('geo:0,0?q=${Uri.encodeComponent(address.oneLine)}');
-    }
-
-    await _launch(context, target, 'لا يوجد تطبيق خرائط على هذا الجهاز.');
-  }
-
-  Future<void> _launch(BuildContext context, Uri uri, String onMissing) async {
-    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-    final bool opened = await launchUrl(
-      uri,
-      mode: LaunchMode.externalApplication,
-    ).catchError((Object _) => false);
-    if (!opened) {
-      messenger.showSnackBar(SnackBar(content: Text(onMissing)));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final JackColors c = context.colors;
-    final TextTheme text = Theme.of(context).textTheme;
     final String? phone = callablePhone;
+    final String? notes = address.notes?.trim();
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(Space.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(address.district, style: text.titleMedium),
-            const SizedBox(height: Space.xxs),
-            Text(
-              address.oneLine,
-              style: text.bodyMedium?.copyWith(color: c.textSecondary),
-            ),
-            if (address.notes != null && address.notes!.trim().isNotEmpty) ...[
-              const SizedBox(height: Space.sm),
-              Text(
-                address.notes!,
-                style: text.bodySmall?.copyWith(color: c.textTertiary),
-              ),
-            ],
-            const SizedBox(height: Space.lg),
-            Divider(color: c.divider, height: 1),
-            const SizedBox(height: Space.lg),
-            Text(
-              address.recipientName,
-              style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-            ),
-            if (phone != null) ...<Widget>[
-              const SizedBox(height: Space.xxs),
-              Text(
-                formatSaudiPhone(phone),
-                style: text.bodySmall?.copyWith(
-                  color: c.textSecondary,
-                  fontFeatures: tabularFigures,
-                ),
-                textDirection: TextDirection.ltr,
-              ),
-            ],
-            const SizedBox(height: Space.lg),
-            Row(
-              children: <Widget>[
-                if (phone != null) ...<Widget>[
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => unawaited(_call(context, phone)),
-                      icon: const Icon(Icons.call_outlined),
-                      label: const Text('اتصال بالعميل'),
-                    ),
+    return SectionCard(
+      title: 'التوصيل إلى',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          InfoRow(
+            icon: Icons.person_outline_rounded,
+            label: 'العميل',
+            value: address.recipientName,
+            secondary: phone == null ? null : formatSaudiPhoneLtr(phone),
+            trailing: phone == null
+                ? null
+                : IconButton.filledTonal(
+                    onPressed: () => unawaited(callCustomer(context, phone)),
+                    tooltip: 'الاتصال بالعميل',
+                    icon: const Icon(Icons.call_outlined),
                   ),
-                  const SizedBox(width: Space.md),
-                ],
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => unawaited(_navigate(context)),
-                    icon: const Icon(Icons.navigation_outlined),
-                    label: const Text('ابدأ الملاحة'),
-                  ),
-                ),
-              ],
-            ),
+          ),
+          const SizedBox(height: Space.lg),
+          InfoRow(
+            icon: Icons.place_outlined,
+            label: 'العنوان',
+            value: address.district,
+            secondary: address.oneLine,
+          ),
+          if (notes != null && notes.isNotEmpty) ...<Widget>[
+            const SizedBox(height: Space.md),
+            _NoteCard(note: notes, icon: Icons.door_front_door_outlined),
           ],
-        ),
+          const SizedBox(height: Space.lg),
+          Divider(color: c.divider, height: 1),
+          const SizedBox(height: Space.lg),
+          OutlinedButton.icon(
+            onPressed: () => unawaited(navigateToAddress(context, address)),
+            icon: const Icon(Icons.navigation_outlined),
+            label: const Text('ابدأ الملاحة'),
+          ),
+        ],
       ),
     );
   }
@@ -816,21 +700,16 @@ class _IssuesCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final TextTheme text = Theme.of(context).textTheme;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(Space.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text('بلاغاتك عن هذا الطلب', style: text.titleSmall),
-            for (final DeliveryIssue issue in issues) ...<Widget>[
-              const SizedBox(height: Space.md),
-              _IssueRow(issue: issue),
-            ],
+    return SectionCard(
+      title: 'بلاغاتك عن هذا الطلب',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (int i = 0; i < issues.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(height: Space.md),
+            _IssueRow(issue: issues[i]),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -923,88 +802,70 @@ class _ItemsCard extends StatelessWidget {
     final JackColors c = context.colors;
     final TextTheme text = Theme.of(context).textTheme;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(Space.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              '${formatCount(order.unitCount)} قطعة',
-              style: text.labelMedium?.copyWith(color: c.textSecondary),
-            ),
-            const SizedBox(height: Space.md),
-            for (final OrderItem item in order.items)
-              Padding(
-                padding: const EdgeInsets.only(bottom: Space.md),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    SizedBox(
-                      width: 32,
-                      child: Text(
-                        '×${formatCount(item.quantity)}',
-                        style: text.bodyMedium?.copyWith(
-                          color: c.textSecondary,
-                          fontFeatures: tabularFigures,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(item.productNameAr, style: text.bodyMedium),
-                    ),
-                    const SizedBox(width: Space.md),
-                    Text(
-                      formatMoney(item.lineTotal),
-                      style: text.bodySmall?.copyWith(
+    return SectionCard(
+      title: 'المنتجات',
+      trailing: Text(
+        '${formatCount(order.unitCount)} قطعة',
+        style: text.labelMedium?.copyWith(color: c.textSecondary),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (final OrderItem item in order.items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.md),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  SizedBox(
+                    width: 32,
+                    child: Text(
+                      '×${formatCount(item.quantity)}',
+                      style: text.bodyMedium?.copyWith(
                         color: c.textSecondary,
                         fontFeatures: tabularFigures,
                       ),
                     ),
-                  ],
-                ),
-              ),
-            Divider(color: c.divider, height: 1),
-            const SizedBox(height: Space.md),
-
-            // Shown separately from the total because it is the only line on
-            // this screen that is about the driver rather than the customer:
-            // it is what the store charged for the trip, and the figure the
-            // earnings tab sums. It is already inside the total below, so the
-            // two must never be added together.
-            _DetailRow(
-              label: 'رسوم التوصيل',
-              value: formatMoney(order.totals.deliveryFee),
-            ),
-            const SizedBox(height: Space.xs),
-            Row(
-              children: <Widget>[
-                Text('الإجمالي', style: text.titleSmall),
-                const Spacer(),
-                Text(
-                  formatMoney(order.totals.total),
-                  style: text.titleSmall?.copyWith(
-                    fontFeatures: tabularFigures,
                   ),
-                ),
-              ],
+                  Expanded(
+                    child: Text(item.productNameAr, style: text.bodyMedium),
+                  ),
+                  const SizedBox(width: Space.md),
+                  Text(
+                    formatMoney(item.lineTotal),
+                    style: text.bodySmall?.copyWith(
+                      color: c.textSecondary,
+                      fontFeatures: tabularFigures,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: Space.xs),
-            Row(
-              children: <Widget>[
-                Text(
-                  'طريقة الدفع',
-                  style: text.bodySmall?.copyWith(color: c.textSecondary),
-                ),
-                const Spacer(),
-                Text(
-                  '${order.paymentMethod.label} · ${order.paymentStatus.label}',
-                  style: text.bodySmall?.copyWith(color: c.textSecondary),
-                ),
-              ],
-            ),
-          ],
-        ),
+          Divider(color: c.divider, height: 1),
+
+          // Shown separately from the total because it is the only line on
+          // this screen that is about the driver rather than the customer:
+          // it is what the store charged for the trip, and the figure the
+          // earnings tab sums. It is already inside the total below, so the
+          // two must never be added together.
+          MetricRow(
+            label: 'رسوم التوصيل',
+            value: formatMoney(order.totals.deliveryFee),
+          ),
+          Divider(color: c.divider, height: 1),
+          MetricRow(
+            label: 'الإجمالي',
+            value: formatMoney(order.totals.total),
+            emphasised: true,
+          ),
+          Divider(color: c.divider, height: 1),
+          MetricRow(
+            label: 'طريقة الدفع',
+            icon: Icons.payments_outlined,
+            value:
+                '${order.paymentMethod.label} · ${order.paymentStatus.label}',
+          ),
+        ],
       ),
     );
   }
@@ -1023,7 +884,7 @@ typedef _ReportStep =
       String? deliveryCode,
     });
 
-/// The one primary action, and the escape hatch.
+/// The one primary action, the phone, and the escape hatch.
 ///
 /// Exactly one step is offered at a time, labelled from the order's current
 /// status. There is no menu of statuses to pick from: a driver choosing
@@ -1106,7 +967,10 @@ class _ActionBar extends StatelessWidget {
     }
 
     final DriverOrderAction? next = order.nextAction;
-    if (next == null && !order.canReportFailure) return const SizedBox.shrink();
+    final String? phone = order.customerPhone;
+    if (next == null && phone == null && !order.canReportFailure) {
+      return const SizedBox.shrink();
+    }
 
     final JackColors c = context.colors;
 
@@ -1120,8 +984,24 @@ class _ActionBar extends StatelessWidget {
               child: busy ? const _ButtonSpinner() : Text(next.label),
             ),
           ),
-        if (order.canReportFailure) ...<Widget>[
-          const SizedBox(height: Space.sm),
+
+        // Calling the customer is the second thing a driver does at a door and
+        // the first thing they do when nobody answers it, so it sits under the
+        // thumb beside the step rather than three scrolls up in the address
+        // card. It is outlined: it moves nothing, it just rings a phone.
+        if (phone != null) ...<Widget>[
+          if (next != null) const SizedBox(height: Space.sm),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => unawaited(callCustomer(context, phone)),
+              icon: const Icon(Icons.call_outlined),
+              label: const Text('الاتصال بالعميل'),
+            ),
+          ),
+        ],
+
+        if (order.canReportFailure)
           TextButton(
             onPressed: busy
                 ? null
@@ -1135,7 +1015,6 @@ class _ActionBar extends StatelessWidget {
             style: TextButton.styleFrom(foregroundColor: c.error),
             child: const Text('تعذر التسليم'),
           ),
-        ],
       ],
     );
   }
@@ -1191,21 +1070,37 @@ class _AnswerButtons extends StatelessWidget {
   }
 }
 
+/// The tray the action buttons sit in.
+///
+/// Opaque, with a hairline above it. The list scrolls underneath, and without
+/// the fill a product name sliding behind a button makes the button look like
+/// part of the list - which is how a driver taps "تم التسليم" meaning to read
+/// the next line.
 class _Bar extends StatelessWidget {
   const _Bar({required this.children});
 
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    minimum: const EdgeInsets.fromLTRB(
-      kScreenPadding,
-      Space.md,
-      kScreenPadding,
-      Space.md,
-    ),
-    child: Column(mainAxisSize: MainAxisSize.min, children: children),
-  );
+  Widget build(BuildContext context) {
+    final JackColors c = context.colors;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(top: BorderSide(color: c.border)),
+      ),
+      child: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(
+          kScreenPadding,
+          Space.md,
+          kScreenPadding,
+          Space.md,
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: children),
+      ),
+    );
+  }
 }
 
 class _ButtonSpinner extends StatelessWidget {

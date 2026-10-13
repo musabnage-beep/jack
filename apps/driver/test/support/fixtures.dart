@@ -97,12 +97,15 @@ Map<String, Object?> driverProfileJson({
   'updatedAt': '2026-03-14T09:25:00.000Z',
 };
 
-Map<String, Object?> pageJson(List<Map<String, Object?>> items) =>
-    <String, Object?>{
-      'items': items,
-      'page': 1,
-      'limit': 20,
-      'total': items.length,
-      'totalPages': 1,
-      'hasNext': false,
-    };
+Map<String, Object?> pageJson(
+  List<Map<String, Object?>> items, {
+  int page = 1,
+  int totalPages = 1,
+}) => <String, Object?>{
+  'items': items,
+  'page': page,
+  'limit': 20,
+  'total': items.length * totalPages,
+  'totalPages': totalPages,
+  'hasNext': page < totalPages,
+};

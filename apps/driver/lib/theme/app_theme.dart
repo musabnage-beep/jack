@@ -9,8 +9,13 @@ import 'typography.dart';
 ///
 /// Everything here is derived from [JackColors] rather than from
 /// `ColorScheme.fromSeed`. A seed generates a tonal palette that is *close* to
-/// the brand purple and not equal to it, which is precisely the drift the exact
+/// the brand green and not equal to it, which is precisely the drift the exact
 /// hex values in the brand direction exist to prevent.
+///
+/// App bars stay light here. The filled green bar belongs to screens a driver
+/// pushed into - an order, the map, a delivered receipt - where it marks "this
+/// is one job" and the back arrow means something. Painting the tab roots with
+/// it too would spend the signal on screens nobody navigated to.
 abstract final class AppTheme {
   static ThemeData light() => _build(JackColors.light, Brightness.light);
   static ThemeData dark() => _build(JackColors.dark, Brightness.dark);
@@ -21,7 +26,9 @@ abstract final class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
-      scaffoldBackgroundColor: c.background,
+      // The page is the soft grey, not white, so a white card reads as a card
+      // rather than as a rectangle of border.
+      scaffoldBackgroundColor: c.backgroundSoft,
       canvasColor: c.background,
       splashFactory: InkSparkle.splashFactory,
       extensions: <ThemeExtension<dynamic>>[c],
@@ -45,7 +52,7 @@ abstract final class AppTheme {
         onSurfaceVariant: c.textSecondary,
         outline: c.borderStrong,
         outlineVariant: c.border,
-        shadow: const Color(0xFF171322),
+        shadow: Palette.neutral900,
         scrim: c.overlay,
         inverseSurface: c.textPrimary,
         onInverseSurface: c.background,
@@ -154,7 +161,11 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         indicatorColor: c.primarySurface,
         elevation: 0,
-        height: 68,
+        // Material's own height for a labelled bar, deliberately not trimmed.
+        // The labels are always shown, so the indicator and the word under it
+        // both have to fit; the 68 this used to carry clipped "المستحقات" by
+        // its descenders, which is the one tab a driver reaches for when money
+        // is owed to them.
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith(
           (Set<WidgetState> states) => states.contains(WidgetState.selected)
@@ -230,6 +241,33 @@ abstract final class AppTheme {
         indicatorColor: c.primary,
         indicatorSize: TabBarIndicatorSize.label,
         dividerColor: c.divider,
+      ),
+      // The two-way switch on the orders screen. A filled pill rather than an
+      // underline, because the selected half has to be obvious at arm's length
+      // on a handlebar mount.
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (Set<WidgetState> states) => states.contains(WidgetState.selected)
+                ? c.primary
+                : Colors.transparent,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (Set<WidgetState> states) => states.contains(WidgetState.selected)
+                ? c.onPrimary
+                : c.textSecondary,
+          ),
+          textStyle: WidgetStatePropertyAll<TextStyle?>(text.labelLarge),
+          side: const WidgetStatePropertyAll<BorderSide>(BorderSide.none),
+          shape: WidgetStatePropertyAll<OutlinedBorder>(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Radii.sm),
+            ),
+          ),
+          minimumSize: const WidgetStatePropertyAll<Size>(
+            Size.fromHeight(ControlHeight.md),
+          ),
+        ),
       ),
     );
   }

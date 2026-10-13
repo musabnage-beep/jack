@@ -68,9 +68,13 @@ void main() {
     'reads the number for a person and keeps the raw one for dialling',
     (WidgetTester tester) async {
       // Two different strings, and only one of them belongs in a `tel:` URI.
+      // The displayed one is wrapped in an LTR isolate: this subtitle is laid
+      // out right-to-left, and a bare `+966…` renders as `966 50 123 4567+`
+      // there - which a driver reading it out to a dispatcher gets wrong.
       await show(tester);
 
-      expect(find.text(formatSaudiPhone('+966501234567')), findsOneWidget);
+      expect(find.text(formatSaudiPhoneLtr('+966501234567')), findsOneWidget);
+      expect(find.text(formatSaudiPhone('+966501234567')), findsNothing);
     },
   );
 

@@ -47,5 +47,19 @@ String formatSaudiPhone(String e164) {
   return '+966 ${n.substring(0, 2)} ${n.substring(2, 5)} ${n.substring(5)}';
 }
 
+/// [formatSaudiPhone] inside an LTR isolate, for a number sitting in Arabic text.
+///
+/// The leading `+` is a neutral character, so in an RTL paragraph the bidi
+/// algorithm hands it to the surrounding direction and the number renders as
+/// `966 51 234 5678+` - which a driver reading it out to a dispatcher gets
+/// wrong. The isolate is two invisible code points, so the string still copies
+/// and still measures as the number itself.
+///
+/// Use this wherever the number is laid out by a `Text` whose direction is the
+/// page's. Where the direction is already forced to LTR, [formatSaudiPhone] is
+/// enough.
+String formatSaudiPhoneLtr(String e164) =>
+    '\u2066${formatSaudiPhone(e164)}\u2069';
+
 /// The number a `tel:` link needs. Dialers want digits and a plus, nothing else.
 String dialable(String phone) => stripPhoneSeparators(phone);

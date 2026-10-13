@@ -10,14 +10,14 @@ import 'status_pill.dart';
 
 /// One order in a list.
 ///
-/// The hierarchy is deliberate: the district and street are the largest things
-/// on the card, because the address is the only field a driver reads while
-/// moving. The order number is there to be quoted on the phone, not scanned, so
-/// it is small.
+/// Reads top to bottom in the order a driver asks the questions: which order is
+/// this and where has it got to, who is it for, where are they, and what is it
+/// worth. The order number is a thing to quote on the phone rather than to
+/// scan, so it is small and set in tabular figures.
 ///
-/// The cash badge is the exception. An order that needs money collected has to
-/// announce itself from across a car park, because the failure mode - handing
-/// over the goods and walking away - cannot be undone.
+/// The cash badge breaks that hierarchy on purpose. An order that needs money
+/// collected has to announce itself from across a car park, because the failure
+/// mode - handing over the goods and walking away - cannot be undone.
 class OrderCard extends StatelessWidget {
   const OrderCard({required this.order, required this.onTap, super.key});
 
@@ -42,20 +42,30 @@ class OrderCard extends StatelessWidget {
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  OrderStatusPill(order.status),
-                  const Spacer(),
-                  Text(
-                    order.orderNumber,
-                    style: text.labelSmall?.copyWith(
-                      color: c.textTertiary,
-                      fontFeatures: tabularFigures,
+                  Expanded(
+                    child: Text(
+                      order.orderNumber,
+                      style: text.labelMedium?.copyWith(
+                        color: c.textTertiary,
+                        fontFeatures: tabularFigures,
+                      ),
+                      // The status beside it is the more useful of the two, so
+                      // the number is the one that shortens. It is a thing to
+                      // quote on the phone, and the whole of it is on the
+                      // order screen one tap away.
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  // Flexible, because on a 320dp handset at a large text size
+                  // the longest status is wider than the card it sits in, and
+                  // a pill that cannot shrink paints over the card's edge.
+                  Flexible(child: OrderStatusPill(order.status)),
                 ],
               ),
               const SizedBox(height: Space.md),
               Text(
-                address?.district ?? 'استلام من الفرع',
+                address?.recipientName ?? 'استلام من الفرع',
                 style: text.titleMedium,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -63,34 +73,55 @@ class OrderCard extends StatelessWidget {
               if (address != null) ...<Widget>[
                 const SizedBox(height: Space.xxs),
                 Text(
-                  address.street,
+                  '${address.district}، ${address.street}',
                   style: text.bodySmall?.copyWith(color: c.textSecondary),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ],
               const SizedBox(height: Space.md),
-              Row(
+              Divider(color: c.divider, height: 1),
+              const SizedBox(height: Space.md),
+              // Three independent facts, so they wrap instead of competing. On
+              // a 320dp handset at the large text size this app honours, the
+              // total alone nearly fills the line; letting "when it was
+              // placed" fall to a second row keeps all three readable, where
+              // one row could only have truncated one of them.
+              Wrap(
+                spacing: Space.md,
+                runSpacing: Space.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: <Widget>[
-                  Icon(
-                    Icons.inventory_2_outlined,
-                    size: 16,
-                    color: c.textTertiary,
-                  ),
-                  const SizedBox(width: Space.xs),
                   Text(
-                    '${formatCount(order.unitCount)} قطعة',
-                    style: text.bodySmall?.copyWith(color: c.textSecondary),
-                  ),
-                  const SizedBox(width: Space.lg),
-                  Icon(Icons.schedule_rounded, size: 16, color: c.textTertiary),
-                  const SizedBox(width: Space.xs),
-                  Expanded(
-                    child: Text(
-                      formatRelative(order.placedAt),
-                      style: text.bodySmall?.copyWith(color: c.textSecondary),
-                      overflow: TextOverflow.ellipsis,
+                    formatMoney(order.totals.total),
+                    style: text.titleSmall?.copyWith(
+                      fontFeatures: tabularFigures,
                     ),
+                  ),
+                  Text(
+                    '· ${formatCount(order.unitCount)} قطعة',
+                    style: text.bodySmall?.copyWith(color: c.textTertiary),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        Icons.schedule_rounded,
+                        size: 16,
+                        color: c.textTertiary,
+                      ),
+                      const SizedBox(width: Space.xs),
+                      Flexible(
+                        child: Text(
+                          formatRelative(order.placedAt),
+                          style: text.bodySmall?.copyWith(
+                            color: c.textSecondary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

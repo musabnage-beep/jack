@@ -38,6 +38,19 @@ class _Server {
   /// Completes the in-flight action, when one is being held open.
   Completer<void>? hold;
 
+  /// Completes the in-flight read of the history, when one is held open.
+  ///
+  /// Separate from [hold] on purpose: a reported step re-reads the active list
+  /// in its `finally`, and one shared gate would have that read wait on the
+  /// very action it follows.
+  Completer<void>? historyHold;
+
+  /// This server has three pages of history, with one order on each.
+  static const int historyPages = 3;
+
+  /// The `page` of each history read, in the order the reads arrived.
+  final List<int> historyPagesRead = <int>[];
+
   final List<http.Request> actions = <http.Request>[];
 
   /// Requests for a fresh code on the customer's screen.
@@ -88,6 +101,22 @@ class _Server {
       return _error(401, ErrorCodes.tokenInvalid, 'انتهت صلاحية الجلسة.');
     }
     if (request.method != 'POST') {
+      if (request.url.queryParameters['scope'] == 'history') {
+        final int page = int.parse(request.url.queryParameters['page'] ?? '1');
+        historyPagesRead.add(page);
+        if (offline) throw http.ClientException('no route to host');
+        final Completer<void>? gate = historyHold;
+        if (gate != null) await gate.future;
+        return _ok(
+          pageJson(
+            <Map<String, Object?>>[
+              orderJson(id: 'ord_past_$page', status: 'delivered'),
+            ],
+            page: page,
+            totalPages: historyPages,
+          ),
+        );
+      }
       return _ok(pageJson(<Map<String, Object?>>[orderJson(status: status)]));
     }
 
@@ -648,6 +677,62 @@ void main() {
       expect(updated, isNull);
       expect(controller.actionError?.requiresReauth, isTrue);
       expect(only(controller).status, OrderStatus.courierAssigned);
+    });
+  });
+
+  group('the history is paged, and no page is skipped', () {
+    test('walks the pages in order, appending rather than replacing', () async {
+      final (OrdersController controller, _Server server) = await boot();
+
+      await controller.loadHistory();
+      expect(server.historyPagesRead, <int>[1]);
+      expect(controller.historyHasNext, isTrue);
+
+      await controller.loadMoreHistory();
+      await controller.loadMoreHistory();
+
+      expect(server.historyPagesRead, <int>[1, 2, 3]);
+      expect(controller.historyHasNext, isFalse);
+      expect(controller.history.valueOrNull?.map((Order o) => o.id), <String>[
+        'ord_past_1',
+        'ord_past_2',
+        'ord_past_3',
+      ]);
+    });
+
+    test('a second tap while a page is in flight asks for nothing', () async {
+      // Two presses of "عرض المزيد" used to ask for page two and page three,
+      // and the failure path's rollback of the page counter then undid the
+      // wrong one's increment - losing a page of the driver's own history.
+      final (OrdersController controller, _Server server) = await boot();
+      await controller.loadHistory();
+
+      final Completer<void> gate = Completer<void>();
+      server.historyHold = gate;
+      final Future<void> first = controller.loadMoreHistory();
+      final Future<void> second = controller.loadMoreHistory();
+      gate.complete();
+      await Future.wait(<Future<void>>[first, second]);
+
+      expect(server.historyPagesRead, <int>[1, 2]);
+      expect(controller.history.valueOrNull, hasLength(2));
+    });
+
+    test('a failed page leaves the list, and is asked for again', () async {
+      final (OrdersController controller, _Server server) = await boot();
+      await controller.loadHistory();
+
+      // The read fails at the transport. The page the driver is reading must
+      // survive it, and the next press must ask for page two rather than
+      // stepping over it.
+      server.offline = true;
+      await controller.loadMoreHistory();
+      expect(controller.history.valueOrNull, hasLength(1));
+
+      server.offline = false;
+      await controller.loadMoreHistory();
+      expect(server.historyPagesRead, <int>[1, 2, 2]);
+      expect(controller.history.valueOrNull, hasLength(2));
     });
   });
 }

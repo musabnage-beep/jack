@@ -77,6 +77,12 @@ class OrdersController extends ChangeNotifier {
   Future<void> loadMoreHistory() async {
     if (!_historyHasNext || _history.isBusy) return;
     _historyPage += 1;
+    // Marked busy so the guard above can hold and the button can say the tap
+    // landed. Without it a second press asks for the page after the one still
+    // in flight, and the failure path's rollback of `_historyPage` then undoes
+    // the wrong request's increment - skipping a page of the driver's history.
+    _history = _history.toBusy();
+    notifyListeners();
     await _readHistory(replace: false);
   }
 

@@ -13,8 +13,9 @@ import '../state/session_controller.dart';
 import '../state/shift_controller.dart';
 import '../theme/colors.dart';
 import '../theme/tokens.dart';
+import '../widgets/brand_chrome.dart';
 import '../widgets/error_view.dart';
-import '../widgets/status_pill.dart';
+import '../widgets/panels.dart';
 
 /// حسابي - who the server thinks this is.
 ///
@@ -22,6 +23,10 @@ import '../widgets/status_pill.dart';
 /// vehicle are the branch's record of an employee, not a profile they maintain;
 /// the app shows them so the driver can check them and report a mistake, and the
 /// correction happens in the dashboard where somebody is accountable for it.
+///
+/// There is no documents section and no rating. The server sends neither, and a
+/// screen that showed a driver a star count the branch has never heard of would
+/// be the app inventing their appraisal.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
 
@@ -31,60 +36,98 @@ class ProfileScreen extends StatelessWidget {
     final DriverProfile? driver = shift.driver;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('حسابي')),
       body: RefreshIndicator(
         onRefresh: shift.refresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(kScreenPadding),
+          padding: EdgeInsets.zero,
           children: <Widget>[
             if (driver == null)
               _Placeholder(shift: shift)
             else ...<Widget>[
               _Header(driver),
-              const SizedBox(height: Space.xl),
-              _Section(
-                title: 'بيانات الحساب',
-                rows: <_Row>[
-                  _Row('الاسم', driver.name),
-                  _Row('رقم الجوال', formatSaudiPhone(driver.phone)),
-                  _Row('حالة الحساب', driver.isActive ? 'مفعّل' : 'غير مفعّل'),
-                ],
-              ),
-              const SizedBox(height: Space.lg),
-              _Section(
-                title: 'المركبة',
-                rows: <_Row>[
-                  _Row('النوع', driver.vehicleType.label),
-                  _Row('رقم اللوحة', driver.plateNumber ?? 'غير مسجّل'),
-                ],
-              ),
-              const SizedBox(height: Space.lg),
-              _Section(
-                title: 'الفرع',
-                rows: <_Row>[
-                  // The id, not a name. A driver belongs to exactly one branch
-                  // and every order they can see comes from it; the app has no
-                  // branch directory because a driver has no business browsing
-                  // one.
-                  _Row('معرّف الفرع', driver.branchId),
-                  if (driver.lastActiveAt != null)
-                    _Row('آخر اتصال', formatRelative(driver.lastActiveAt!)),
-                ],
-              ),
-              const SizedBox(height: Space.lg),
-              const _SupportTile(),
-              const SizedBox(height: Space.lg),
-              const _PushStatus(),
-              const SizedBox(height: Space.xl2),
-              const _SignOutButton(),
-              const SizedBox(height: Space.lg),
-              Text(
-                'الخادم: ${Env.apiUrl}',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: context.colors.textTertiary,
+              Padding(
+                padding: const EdgeInsets.all(kScreenPadding),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    SectionCard(
+                      title: 'المعلومات الشخصية',
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Space.lg,
+                        vertical: Space.lg,
+                      ),
+                      child: _Facts(<_Fact>[
+                        _Fact('الاسم', driver.name),
+                        _Fact('رقم الجوال', formatSaudiPhoneLtr(driver.phone)),
+                        _Fact(
+                          'حالة الحساب',
+                          driver.isActive ? 'مفعّل' : 'غير مفعّل',
+                        ),
+                      ]),
+                    ),
+                    const SizedBox(height: Space.lg),
+                    SectionCard(
+                      title: 'المركبة',
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Space.lg,
+                        vertical: Space.lg,
+                      ),
+                      child: _Facts(<_Fact>[
+                        _Fact('النوع', driver.vehicleType.label),
+                        _Fact('رقم اللوحة', driver.plateNumber ?? 'غير مسجّل'),
+                      ]),
+                    ),
+                    const SizedBox(height: Space.lg),
+                    SectionCard(
+                      title: 'الفرع',
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Space.lg,
+                        vertical: Space.lg,
+                      ),
+                      child: _Facts(<_Fact>[
+                        _Fact('الاسم', driver.branchName),
+                        // The id, not a directory. A driver belongs to exactly
+                        // one branch and every order they can see comes from it;
+                        // the app has no branch list because a driver has no
+                        // business browsing one.
+                        _Fact('المعرّف', driver.branchId),
+                        if (driver.lastActiveAt != null)
+                          _Fact(
+                            'آخر اتصال',
+                            formatRelative(driver.lastActiveAt!),
+                          ),
+                      ]),
+                    ),
+                    const SizedBox(height: Space.lg),
+                    SectionCard(
+                      padding: EdgeInsets.symmetric(vertical: Space.xs),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          const _NotificationsRow(),
+                          NavRow(
+                            icon: Icons.support_agent_outlined,
+                            label: 'الدعم والمساعدة',
+                            onTap: () => context.go(Routes.support),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: Space.lg),
+                    const _PushNotice(),
+                    const SizedBox(height: Space.lg),
+                    const _SignOutButton(),
+                    const SizedBox(height: Space.lg),
+                    Text(
+                      'الخادم: ${Env.apiUrl}',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: context.colors.textTertiary,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
                 ),
-                textAlign: TextAlign.center,
               ),
             ],
           ],
@@ -123,39 +166,65 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final JackColors c = context.colors;
-    return Column(
-      children: <Widget>[
-        CircleAvatar(
-          radius: 36,
-          backgroundColor: c.primarySurface,
-          child: Text(
-            driver.name.characters.first,
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(color: c.onPrimarySurface),
+    final TextTheme text = Theme.of(context).textTheme;
+
+    return BrandBanner(
+      child: Column(
+        children: <Widget>[
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              'حسابي',
+              style: text.titleLarge?.copyWith(color: c.onBrandHeader),
+            ),
           ),
-        ),
-        const SizedBox(height: Space.md),
-        Text(driver.name, style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: Space.sm),
-        AvailabilityPill(driver.availability),
-      ],
+          const SizedBox(height: Space.xl),
+          DriverAvatar(name: driver.name, radius: 36),
+          const SizedBox(height: Space.md),
+          Text(
+            driver.name,
+            style: text.titleLarge?.copyWith(color: c.onBrandHeader),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: Space.xxs),
+          Text(
+            '${driver.vehicleType.label} · ${driver.branchName}',
+            style: text.bodySmall?.copyWith(color: c.onBrandHeaderMuted),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: Space.md),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Space.md,
+              vertical: Space.xs,
+            ),
+            decoration: BoxDecoration(
+              color: c.onBrandHeader.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(Radii.pill),
+            ),
+            child: Text(
+              driver.availability.label,
+              style: text.labelMedium?.copyWith(color: c.onBrandHeader),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
-class _Row {
-  const _Row(this.label, this.value);
+class _Fact {
+  const _Fact(this.label, this.value);
 
   final String label;
   final String value;
 }
 
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.rows});
+/// A label on one side, the branch's record of it on the other.
+class _Facts extends StatelessWidget {
+  const _Facts(this.facts);
 
-  final String title;
-  final List<_Row> rows;
+  final List<_Fact> facts;
 
   @override
   Widget build(BuildContext context) {
@@ -163,111 +232,97 @@ class _Section extends StatelessWidget {
     final TextTheme text = Theme.of(context).textTheme;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text(title, style: text.labelMedium?.copyWith(color: c.textSecondary)),
-        const SizedBox(height: Space.sm),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Space.lg,
-              vertical: Space.sm,
-            ),
-            child: Column(
-              children: <Widget>[
-                for (int i = 0; i < rows.length; i++) ...<Widget>[
-                  if (i > 0) Divider(color: c.divider, height: 1),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: Space.md),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          rows[i].label,
-                          style: text.bodySmall?.copyWith(
-                            color: c.textSecondary,
-                          ),
-                        ),
-                        const SizedBox(width: Space.lg),
-                        Expanded(
-                          child: Text(
-                            rows[i].value,
-                            style: text.bodyMedium,
-                            textAlign: TextAlign.end,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
+        for (int i = 0; i < facts.length; i++) ...<Widget>[
+          if (i > 0) Divider(color: c.divider, height: Space.xl),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                facts[i].label,
+                style: text.bodySmall?.copyWith(color: c.textSecondary),
+              ),
+              const SizedBox(width: Space.lg),
+              Expanded(
+                child: Text(
+                  facts[i].value,
+                  style: text.bodyMedium,
+                  textAlign: TextAlign.end,
+                ),
+              ),
+            ],
           ),
-        ),
+        ],
       ],
     );
   }
 }
 
-/// The way in to الدعم والمساعدة.
-class _SupportTile extends StatelessWidget {
-  const _SupportTile();
+/// Whether this handset can actually be reached, as a row with no action.
+///
+/// There is nothing to tap: the permission belongs to the operating system and
+/// the project belongs to the build. Saying so plainly is the whole job.
+class _NotificationsRow extends StatelessWidget {
+  const _NotificationsRow();
 
   @override
   Widget build(BuildContext context) {
+    final bool available = context.watch<PushController>().available;
     final JackColors c = context.colors;
-    return Card(
-      child: ListTile(
-        leading: Icon(Icons.support_agent_outlined, color: c.onPrimarySurface),
-        title: const Text('الدعم والمساعدة'),
-        subtitle: Text(
-          'أرقام وقنوات التواصل المعتمدة',
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: c.textSecondary),
+
+    return NavRow(
+      icon: available
+          ? Icons.notifications_active_outlined
+          : Icons.notifications_off_outlined,
+      label: 'التنبيهات',
+      trailing: Text(
+        available ? 'مفعّلة' : 'غير مفعّلة',
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+          color: available ? c.success : c.warning,
         ),
-        trailing: Icon(Icons.chevron_left_rounded, color: c.textTertiary),
-        onTap: () => context.go(Routes.support),
       ),
     );
   }
 }
 
-/// Whether this handset can actually be reached.
+/// Why the notifications row says "غير مفعّلة".
 ///
 /// Shown because the alternative is a driver who believes the phone will buzz
 /// and therefore stops checking. A build with no Firebase project, a handset
 /// without Play Services, and a driver who dismissed the permission prompt all
 /// look identical from the inside of the app - and all three mean "pull to
 /// refresh, nobody is going to tell you".
-class _PushStatus extends StatelessWidget {
-  const _PushStatus();
+class _PushNotice extends StatelessWidget {
+  const _PushNotice();
 
   @override
   Widget build(BuildContext context) {
-    final bool available = context.watch<PushController>().available;
-    if (available) return const SizedBox.shrink();
+    if (context.watch<PushController>().available) {
+      return const SizedBox.shrink();
+    }
 
     final JackColors c = context.colors;
-    return Card(
-      color: c.warningSurface,
-      child: Padding(
-        padding: const EdgeInsets.all(Space.lg),
-        child: Row(
-          children: <Widget>[
-            Icon(Icons.notifications_off_outlined, color: c.warning),
-            const SizedBox(width: Space.md),
-            Expanded(
-              child: Text(
-                'التنبيهات غير مفعّلة على هذا الجهاز. ستظهر الطلبات الجديدة '
-                'عند تحديث قائمة الطلبات.',
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: c.warning),
-              ),
+    return Container(
+      padding: const EdgeInsets.all(Space.lg),
+      decoration: BoxDecoration(
+        color: c.warningSurface,
+        borderRadius: Radii.cardRadius,
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.notifications_off_outlined, color: c.warning),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Text(
+              'التنبيهات غير مفعّلة على هذا الجهاز. ستظهر الطلبات الجديدة '
+              'عند تحديث قائمة الطلبات.',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: c.warning),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../state/earnings_controller.dart';
 import '../state/orders_controller.dart';
 import '../state/shift_controller.dart';
+import '../widgets/brand_chrome.dart';
 
 /// The four tabs, and the app's lifecycle.
 ///
@@ -95,31 +96,9 @@ class _DriverShellState extends State<DriverShell> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return Scaffold(
       body: widget.shell,
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: DriverTabBar(
         selectedIndex: widget.shell.currentIndex,
-        onDestinationSelected: _onTap,
-        destinations: const <NavigationDestination>[
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded),
-            label: 'الرئيسية',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long_rounded),
-            label: 'الطلبات',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet_rounded),
-            label: 'المستحقات',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline_rounded),
-            selectedIcon: Icon(Icons.person_rounded),
-            label: 'حسابي',
-          ),
-        ],
+        onSelected: _onTap,
       ),
     );
   }
