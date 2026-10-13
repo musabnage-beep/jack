@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { DEFAULT_DRIVER_COMPENSATION, supportChannels } from '@jack/contracts';
+import type { DriverCompensation, SupportChannelsDto } from '@jack/contracts';
 import type { Prisma } from '@prisma/client';
 
 import { AppException } from '../common/errors/app.exception';
@@ -24,6 +26,8 @@ export const SETTING_KEYS = {
   vatBasisPoints: 'vat.basis_points',
   pricesIncludeVat: 'vat.prices_include_vat',
   cancellationWindowMinutes: 'orders.cancellation_window_minutes',
+  driverPerDeliveryFee: 'driver.per_delivery_fee',
+  driverDeliveryFeeShareBasisPoints: 'driver.delivery_fee_share_basis_points',
 } as const;
 
 @Injectable()
@@ -49,6 +53,56 @@ export class SettingsService {
       vatBasisPoints: typeof rate === 'number' && Number.isInteger(rate) ? rate : 1500,
       pricesIncludeVat: typeof inclusive === 'boolean' ? inclusive : true,
     };
+  }
+
+  /**
+   * What a driver is paid per delivery, right now.
+   *
+   * There is no amount in this method. Both dials come out of the settings table,
+   * and the fallback is `DEFAULT_DRIVER_COMPENSATION` from the contracts package,
+   * which hands over the delivery fee the branch already charges rather than a
+   * figure somebody typed here. That matters more than it sounds: a constant in
+   * this file would be the real pay rate for every deployment whose settings rows
+   * were never seeded, and nobody would find out until payroll.
+   *
+   * A malformed row falls back per-dial rather than wholesale, so an admin who
+   * breaks one value does not silently reset the other.
+   */
+  async driverCompensation(): Promise<DriverCompensation> {
+    const values = await this.load();
+
+    const flat = values.get(SETTING_KEYS.driverPerDeliveryFee);
+    const share = values.get(SETTING_KEYS.driverDeliveryFeeShareBasisPoints);
+
+    return {
+      perDeliveryFee:
+        typeof flat === 'number' && Number.isInteger(flat) && flat >= 0
+          ? flat
+          : DEFAULT_DRIVER_COMPENSATION.perDeliveryFee,
+      deliveryFeeShareBasisPoints:
+        typeof share === 'number' && Number.isInteger(share) && share >= 0 && share <= 10_000
+          ? share
+          : DEFAULT_DRIVER_COMPENSATION.deliveryFeeShareBasisPoints,
+    };
+  }
+
+  /**
+   * How a driver reaches a human.
+   *
+   * There is no fallback here, unlike every other reader in this class, and the
+   * asymmetry is deliberate. A VAT rate that defaults to nothing undercharges
+   * every order, so `vatConfig` guesses; a support number that defaults to
+   * something rings a stranger, so this one must not. `supportChannels` in the
+   * contracts package decides what counts as configured and answers nulls for a
+   * store that has configured nothing - which the apps render as "no channel
+   * set up" rather than as a button that goes nowhere.
+   *
+   * Served from the same cached map as the money settings, so an admin fixing a
+   * wrong number sees it within the TTL and a support screen opening does not
+   * put a query on the database.
+   */
+  async supportChannels(): Promise<SupportChannelsDto> {
+    return supportChannels(await this.load());
   }
 
   async numberValue(key: string, fallback: number): Promise<number> {
@@ -134,5 +188,28 @@ function assertValueIsSane(key: string, value: unknown): void {
 
   if (key === SETTING_KEYS.pricesIncludeVat && typeof value !== 'boolean') {
     throw AppException.validation({ value: ['This setting must be true or false.'] });
+  }
+
+  // Halalas, like every other amount in this system. An admin who means 15 SAR
+  // and types 15 would be paying their drivers fifteen halalas a delivery, so the
+  // unit is named in the message rather than left to be inferred from a rejection.
+  if (key === SETTING_KEYS.driverPerDeliveryFee) {
+    if (!Number.isInteger(value) || (value as number) < 0) {
+      throw AppException.validation({
+        value: [
+          'Driver pay per delivery must be a whole number of halalas, 0 or more (1500 = 15 SAR).',
+        ],
+      });
+    }
+  }
+
+  if (key === SETTING_KEYS.driverDeliveryFeeShareBasisPoints) {
+    if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 10_000) {
+      throw AppException.validation({
+        value: [
+          "The driver's share of the delivery fee must be an integer number of basis points, 0 to 10000 (10000 = the whole fee).",
+        ],
+      });
+    }
   }
 }

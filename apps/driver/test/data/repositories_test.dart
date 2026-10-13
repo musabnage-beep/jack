@@ -37,6 +37,53 @@ class _Recorder {
       jsonDecode(request.body) as Map<String, Object?>;
 }
 
+/// Three windows, the debt, and the rate - exactly as `/driver/earnings/summary`
+/// answers. Only `today` carries non-zero figures; the rest are here so the
+/// parser is exercised on all three periods.
+const Map<String, Object?> _summaryJson = <String, Object?>{
+  'windows': <Map<String, Object?>>[
+    <String, Object?>{
+      'period': 'today',
+      'from': '2026-03-13T21:00:00.000Z',
+      'to': '2026-03-14T21:00:00.000Z',
+      'deliveredOrders': 4,
+      'earnings': 5000,
+      'deliveryFees': 3000,
+      'orderValue': 48000,
+      'cashCollected': 12500,
+      'cashOutstanding': 12500,
+    },
+    <String, Object?>{
+      'period': 'week',
+      'from': '2026-03-06T21:00:00.000Z',
+      'to': '2026-03-13T21:00:00.000Z',
+      'deliveredOrders': 0,
+      'earnings': 0,
+      'deliveryFees': 0,
+      'orderValue': 0,
+      'cashCollected': 0,
+      'cashOutstanding': 0,
+    },
+    <String, Object?>{
+      'period': 'month',
+      'from': '2026-02-28T21:00:00.000Z',
+      'to': '2026-03-31T21:00:00.000Z',
+      'deliveredOrders': 0,
+      'earnings': 0,
+      'deliveryFees': 0,
+      'orderValue': 0,
+      'cashCollected': 0,
+      'cashOutstanding': 0,
+    },
+  ],
+  'cashInHand': 18500,
+  'unsettledCollections': 3,
+  'compensation': <String, Object?>{
+    'perDeliveryFee': 500,
+    'deliveryFeeShareBasisPoints': 5000,
+  },
+};
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -81,15 +128,8 @@ void main() {
           return pageJson(<Map<String, Object?>>[orderJson()]);
         }
         if (path.contains('/driver/orders/')) return orderJson();
-        if (path.endsWith('/driver/earnings')) {
-          return <String, Object?>{
-            'from': null,
-            'to': null,
-            'deliveredOrders': 0,
-            'deliveryFees': 0,
-            'codCollected': 0,
-            'orderValue': 0,
-          };
+        if (path.endsWith('/driver/earnings/summary')) {
+          return _summaryJson;
         }
         return driverProfileJson();
       });
@@ -107,7 +147,7 @@ void main() {
       await drivers.profile();
       await drivers.changeShift(DriverShiftAction.goOnline);
       await drivers.heartbeat();
-      await drivers.earnings(from: DateTime.utc(2026, 3, 13, 21));
+      await drivers.earningsSummary();
       await orders.list();
       await orders.find('ord_1');
       await orders.act(
@@ -168,31 +208,30 @@ void main() {
       expect(request.body, isEmpty);
     });
 
-    test('earnings send the window as UTC instants', () async {
-      final ApiClient earningsApi = clientFor(
-        (http.Request request) => <String, Object?>{
-          'from': '2026-03-13T21:00:00.000Z',
-          'to': null,
-          'deliveredOrders': 4,
-          'deliveryFees': 3000,
-          'codCollected': 12500,
-          'orderValue': 48000,
-        },
+    test('the earnings summary sends no window of its own', () async {
+      // The app used to compute "since Riyadh midnight" and send it. It no
+      // longer can: the branch's week starts on a Saturday and a handset left
+      // on another country's clock would name a different Saturday, then show
+      // the driver a total the branch could not reproduce.
+      final ApiClient summaryApi = clientFor(
+        (http.Request request) => _summaryJson,
       );
 
-      final DriverEarnings earnings = await DriverRepository(
-        earningsApi,
-      ).earnings(from: DateTime.utc(2026, 3, 13, 21));
+      final DriverEarningsSummary summary = await DriverRepository(
+        summaryApi,
+      ).earningsSummary();
 
-      expect(
-        recorder.last.url.queryParameters['from'],
-        '2026-03-13T21:00:00.000Z',
-      );
-      expect(earnings.deliveryFees, 3000);
-      // Kept as two separate figures: one is pay, the other is store money in
-      // the driver's pocket. Nothing in the app adds them together.
-      expect(earnings.codCollected, 12500);
-      expect(earnings.deliveredOrders, 4);
+      expect(recorder.last.url.path, '/api/v1/driver/earnings/summary');
+      expect(recorder.last.url.queryParameters, isEmpty);
+
+      // Pay and cash held are separate figures and nothing in the app adds
+      // them: one is the driver's money, the other is the branch's.
+      expect(summary.window(EarningsPeriod.today)?.earnings, 5000);
+      expect(summary.window(EarningsPeriod.today)?.cashCollected, 12500);
+      // And cash in hand belongs to no window at all - it is what is owed
+      // tonight, including notes taken on an earlier day.
+      expect(summary.cashInHand, 18500);
+      expect(summary.compensation.perDeliveryFee, 500);
     });
   });
 

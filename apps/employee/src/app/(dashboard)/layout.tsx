@@ -8,6 +8,7 @@ import { currentUser, serverFetch } from '@/lib/session';
 import { signOut } from './actions';
 import {
   IconBranches,
+  IconCash,
   IconDashboard,
   IconInventory,
   IconOrders,
@@ -21,6 +22,10 @@ const DESTINATIONS = [
   { href: '/orders', label: 'الطلبات', icon: <IconOrders /> },
   { href: '/products', label: 'المنتجات', icon: <IconProducts /> },
   { href: '/inventory', label: 'المخزون', icon: <IconInventory /> },
+  // Its own destination rather than a section of التقارير: a report is read at
+  // the end of a month, and a driver standing at the counter with cash in hand
+  // is waiting now.
+  { href: '/finance', label: 'النقد', icon: <IconCash /> },
   { href: '/reports', label: 'التقارير', icon: <IconReports /> },
 ];
 

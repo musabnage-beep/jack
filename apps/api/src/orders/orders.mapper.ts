@@ -75,7 +75,27 @@ export function toOrderDto(row: OrderRow): OrderDto {
     deliveredAt: row.deliveredAt?.toISOString() ?? null,
     cancelledAt: row.cancelledAt?.toISOString() ?? null,
     cancellationReason: row.cancellationReason,
+    // Null here, and null is the only value this mapper can produce. Every
+    // staff and driver response goes through it, so none of them can carry the
+    // code even if somebody later includes the delivery relation in a query
+    // that did not have it. `toCustomerOrderDto` is the one exception, and it
+    // has to be asked for by name.
+    deliveryCode: null,
   };
+}
+
+/**
+ * The same order, as the customer who placed it is allowed to read it - which is
+ * to say, with the delivery code on it.
+ *
+ * The code arrives as an argument rather than being read off the row, because
+ * the decision about whether there is a code to show is not a mapping decision:
+ * it depends on the clock and on the driver being at the door. See
+ * `DeliveryVerificationService.codeForCustomer`, which is the only caller that
+ * should ever be computing this value.
+ */
+export function toCustomerOrderDto(row: OrderRow, deliveryCode: string | null): OrderDto {
+  return { ...toOrderDto(row), deliveryCode };
 }
 
 /**
@@ -173,6 +193,32 @@ function toDeliveryDto(
     failedAt: row.failedAt?.toISOString() ?? null,
     failureReason: row.failureReason,
     declineCount: row.declineCount,
+    proof: row.deliveredAt === null ? null : toProofDto(row),
+    codCollectedAmount: row.codCollectedAmount,
+  };
+}
+
+/**
+ * The proof, keyed off `deliveredAt` rather than off whether any of its own
+ * fields are set.
+ *
+ * A delivery with no position and no note and no code is still a delivery that
+ * happened, and a dashboard needs to be able to say so - with the fields it does
+ * not have showing as missing. Deriving the presence of the object from the
+ * presence of its contents would make exactly that case indistinguishable from
+ * an order still on the road.
+ *
+ * The code itself is never in here. There is nothing to prove with it after the
+ * fact, and a column holding yesterday's doorstep secrets is a column somebody
+ * eventually puts on a screen.
+ */
+function toProofDto(row: Delivery): NonNullable<OrderDeliveryDto['proof']> {
+  return {
+    verifiedAt: row.verifiedAt?.toISOString() ?? null,
+    latitude: row.proofLatitude,
+    longitude: row.proofLongitude,
+    imageUrl: row.proofImageUrl,
+    recipientNote: row.recipientNote,
   };
 }
 

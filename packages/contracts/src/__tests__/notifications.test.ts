@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
+import { DELIVERY_ISSUE_TYPE_LABELS_AR } from '../delivery-issues.js';
 import {
   assignmentDedupeKey,
   assignmentNotification,
+  cashSettledNotification,
+  deliveryIssueUpdateNotification,
+  orderCancelledNotification,
+  orderUnassignedNotification,
   type AssignmentNotificationInput,
 } from '../notifications.js';
 
@@ -133,5 +138,179 @@ describe('the dedupe key', () => {
 
   it('names both the order and the driver', () => {
     expect(assignmentDedupeKey(ORDER, DRIVER)).toBe(`order_assigned:${ORDER}:${DRIVER}`);
+  });
+});
+
+describe('losing an order to another driver', () => {
+  const MOMENT = new Date('2026-10-10T09:15:00.000Z');
+
+  function unassigned(reason: string | null = 'العميل قريب من مندوب آخر') {
+    return orderUnassignedNotification({
+      orderId: ORDER,
+      orderNumber: 'JK-2026-0042',
+      courierId: DRIVER,
+      reason,
+      reassignedAt: MOMENT,
+    });
+  }
+
+  it('tells the driver to stop, in the body', () => {
+    // The one message here whose absence is dangerous rather than unhelpful:
+    // a driver who was not told keeps riding to an address that is no longer
+    // theirs, while the order travels there with somebody else.
+    expect(unassigned().bodyAr).toContain('لا تتابع التوصيل');
+    expect(unassigned().titleAr).toBe('تم تحويل الطلب إلى مندوب آخر');
+  });
+
+  it('carries the dispatcher’s reason through verbatim', () => {
+    expect(unassigned().bodyAr).toContain('العميل قريب من مندوب آخر');
+  });
+
+  it('says so plainly when no reason was given', () => {
+    expect(unassigned(null).bodyAr).toContain('لم تُذكر الأسباب');
+  });
+
+  it('sends the tap to the list and not to the order', () => {
+    // `GET /driver/orders/:id` answers 404 once the order is somebody else's,
+    // so a tap aimed at the order would turn the clearest message in the file
+    // into an error page. The id is still carried so the app can drop the card.
+    const { data } = unassigned();
+
+    expect(data.screen).toBe('orders');
+    expect(data.orderId).toBe(ORDER);
+  });
+
+  it('buzzes again when the same order is taken away a second time', () => {
+    // A shift where an order moves A → B → A → B must tell A both times. This
+    // is the one dedupe key in the file that is deliberately timestamped.
+    const later = orderUnassignedNotification({
+      orderId: ORDER,
+      orderNumber: 'JK-2026-0042',
+      courierId: DRIVER,
+      reason: null,
+      reassignedAt: new Date('2026-10-10T10:30:00.000Z'),
+    });
+
+    expect(later.dedupeKey).not.toBe(unassigned(null).dedupeKey);
+  });
+
+  it('still suppresses a replayed request', () => {
+    // The instant comes from the `assignedAt` the transition wrote, not from a
+    // fresh clock, so sending the same event twice produces the same key.
+    expect(unassigned().dedupeKey).toBe(unassigned().dedupeKey);
+    expect(unassigned().dedupeKey).toContain(MOMENT.toISOString());
+  });
+});
+
+describe('a cancellation', () => {
+  function cancelled(reason: string | null = 'العميل ألغى') {
+    return orderCancelledNotification({
+      orderId: ORDER,
+      orderNumber: 'JK-2026-0042',
+      courierId: DRIVER,
+      reason,
+    });
+  }
+
+  it('names the order and why', () => {
+    expect(cancelled().titleAr).toBe('أُلغي الطلب');
+    expect(cancelled().bodyAr).toContain('JK-2026-0042');
+    expect(cancelled().bodyAr).toContain('العميل ألغى');
+  });
+
+  it('says so plainly when no reason was given', () => {
+    expect(cancelled(null).bodyAr).toContain('لم تُذكر الأسباب');
+  });
+
+  it('sends the tap to the list, for the same reason an unassignment does', () => {
+    expect(cancelled().data.screen).toBe('orders');
+  });
+
+  it('is keyed on the order and the driver, with no clock', () => {
+    // An order is cancelled once. A second one of these would mean something is
+    // wrong that a push cannot fix.
+    expect(cancelled().dedupeKey).toBe(`order_cancelled:${ORDER}:${DRIVER}`);
+  });
+});
+
+describe('the reply to a reported problem', () => {
+  function update(overrides: { resolved?: boolean; resolution?: string | null } = {}) {
+    return deliveryIssueUpdateNotification({
+      issueId: 'issue-1',
+      orderId: ORDER,
+      orderNumber: 'JK-2026-0042',
+      issueType: 'customer_unreachable',
+      resolved: overrides.resolved ?? true,
+      resolution:
+        overrides.resolution === undefined
+          ? 'تحدثنا مع العميل، سلّم الطلب للجار'
+          : overrides.resolution,
+    });
+  }
+
+  it('repeats what the driver reported, so the reply is legible on its own', () => {
+    // A bare "تم الرد على ملاحظتك" on a lock screen is unreadable to a driver
+    // who has filed two reports this hour.
+    expect(update().bodyAr).toContain(DELIVERY_ISSUE_TYPE_LABELS_AR.customer_unreachable);
+    expect(update().bodyAr).toContain('JK-2026-0042');
+  });
+
+  it('carries the employee’s own words when the report is closed', () => {
+    expect(update().titleAr).toBe('تم الرد على ملاحظتك');
+    expect(update().bodyAr).toContain('تحدثنا مع العميل، سلّم الطلب للجار');
+  });
+
+  it('says the report is closed even when nobody wrote anything', () => {
+    expect(update({ resolution: null }).bodyAr).toContain('أُغلقت الملاحظة');
+  });
+
+  it('reads as work in hand when it is only acknowledged', () => {
+    // The distinction the middle status exists for: a driver at a wrong address
+    // needs to tell "nobody has looked" from "somebody is on the phone now".
+    const acknowledged = update({ resolved: false, resolution: null });
+
+    expect(acknowledged.titleAr).toBe('جارٍ معالجة ملاحظتك');
+    expect(acknowledged.bodyAr).toContain('الفرع يتابع المشكلة');
+  });
+
+  it('sends the driver back to the order they reported from', () => {
+    const { data } = update();
+
+    expect(data.screen).toBe('order');
+    expect(data.orderId).toBe(ORDER);
+    expect(data.issueId).toBe('issue-1');
+  });
+
+  it('buzzes twice across acknowledge then resolve, and once per repeated save', () => {
+    // Two different pieces of news, and an employee who saves the same step
+    // twice is not news at all.
+    expect(update({ resolved: false, resolution: null }).dedupeKey).not.toBe(update().dedupeKey);
+    expect(update().dedupeKey).toBe(update().dedupeKey);
+  });
+});
+
+describe('a cash settlement', () => {
+  function settled() {
+    return cashSettledNotification({
+      settlementId: 'settlement-1',
+      amount: 125_000,
+      collectionCount: 4,
+    });
+  }
+
+  it('is a receipt: the amount and how many collections it covers', () => {
+    // The only notification about the driver's own liability. Until a
+    // settlement exists the system records a named person as holding money.
+    expect(settled().titleAr).toBe('تم استلام النقد منك');
+    expect(settled().bodyAr).toBe('1250.00 ر.س • 4 تحصيل');
+  });
+
+  it('sends the tap to المستحقات, where the figure can be checked', () => {
+    expect(settled().data.screen).toBe('earnings');
+    expect(settled().data.amount).toBe('125000');
+  });
+
+  it('is keyed on the settlement, which happens once per handover', () => {
+    expect(settled().dedupeKey).toBe('cash_settled:settlement-1');
   });
 });

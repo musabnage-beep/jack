@@ -74,6 +74,7 @@ class Order {
     required this.deliveredAt,
     required this.cancelledAt,
     required this.cancellationReason,
+    required this.deliveryCode,
   });
 
   factory Order.fromJson(Map<String, Object?> json) => Order(
@@ -100,6 +101,7 @@ class Order {
     deliveredAt: json.dateTimeOrNull('deliveredAt'),
     cancelledAt: json.dateTimeOrNull('cancelledAt'),
     cancellationReason: json.strOrNull('cancellationReason'),
+    deliveryCode: json.strOrNull('deliveryCode'),
   );
 
   final String id;
@@ -120,6 +122,19 @@ class Order {
   final DateTime? deliveredAt;
   final DateTime? cancelledAt;
   final String? cancellationReason;
+
+  /// The code to read out at the door, while there is somebody at it.
+  ///
+  /// Null almost always, and that is the normal state rather than an absence to
+  /// work around: the server sends a value only while this customer's own driver
+  /// is standing outside and the code has not expired. Every other response
+  /// carries null by construction - including the list, which is why the orders
+  /// list cannot show it even by accident.
+  ///
+  /// It is also never persisted on this handset. It arrives with a read, is drawn,
+  /// and is gone when the screen is. A code cached to survive a cold start would
+  /// outlive the visit it belongs to.
+  final String? deliveryCode;
 
   int get unitCount =>
       items.fold(0, (int sum, OrderItem item) => sum + item.quantity);

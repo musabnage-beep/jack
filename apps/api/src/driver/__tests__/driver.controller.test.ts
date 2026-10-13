@@ -1,9 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DriverOrderActionInput, OrderDto } from '@jack/contracts';
+import type {
+  CodCollectionDto,
+  CollectionQuery,
+  DeliveryIssueDto,
+  DeliveryIssueQuery,
+  DriverEarningsSummaryDto,
+  DriverOrderActionInput,
+  OrderDto,
+  Paginated,
+} from '@jack/contracts';
 
 import { AppException } from '../../common/errors/app.exception';
 import { DriverController } from '../driver.controller';
+import type { DeliveryIssuesService } from '../../orders/delivery-issues.service';
+import type { DeliveryVerificationService } from '../../orders/delivery-verification.service';
 import type { DriverService } from '../driver.service';
+import type { FinanceService } from '../../finance/finance.service';
 import type { IdempotencyService } from '../../common/idempotency/idempotency.service';
 import type { OrdersService } from '../../orders/orders.service';
 import type { RequestDriver, RequestUser } from '../../auth/auth.types';
@@ -20,19 +32,31 @@ const body: DriverOrderActionInput = { action: 'mark_picked_up' };
 
 function build() {
   const orders = { actAsDriver: vi.fn().mockResolvedValue(pickedUp) };
+  const verification = { reissue: vi.fn() };
   const idempotency = {
     claim: vi.fn(),
     complete: vi.fn().mockResolvedValue(undefined),
     release: vi.fn().mockResolvedValue(undefined),
   };
 
+  const finance = {
+    summaryForDriver: vi.fn(),
+    listCollectionsForDriver: vi.fn(),
+    listSettlementsForDriver: vi.fn(),
+  };
+
+  const issues = { report: vi.fn(), listForDriver: vi.fn() };
+
   const controller = new DriverController(
     {} as DriverService,
     orders as unknown as OrdersService,
+    verification as unknown as DeliveryVerificationService,
+    issues as unknown as DeliveryIssuesService,
+    finance as unknown as FinanceService,
     idempotency as unknown as IdempotencyService,
   );
 
-  return { controller, orders, idempotency };
+  return { controller, orders, verification, issues, finance, idempotency };
 }
 
 /**
@@ -158,5 +182,152 @@ describe('the routes', () => {
     await controller.act(user, driver, ORDER_ID, body);
 
     expect(orders.actAsDriver).toHaveBeenCalledWith(driver, 'user-1', ORDER_ID, body);
+  });
+});
+
+describe('asking for a fresh delivery code', () => {
+  it('names the session driver, so one driver cannot resend on another one', async () => {
+    const { controller, verification } = build();
+    const issued = { orderId: ORDER_ID, expiresAt: '2026-03-01T12:30:00.000Z' };
+    verification.reissue.mockResolvedValue(issued);
+
+    await expect(controller.reissueDeliveryCode(driver, ORDER_ID)).resolves.toBe(issued);
+
+    expect(verification.reissue).toHaveBeenCalledWith(driver, ORDER_ID);
+  });
+
+  it('claims no idempotency key, because the cooldown is the limit here', async () => {
+    // A key would make a repeat cheap - replay the stored answer, no new code -
+    // and the whole point of the cooldown is that a repeat is *not* free. Rate
+    // limiting a four-digit code is the defence; deduplicating it is not.
+    const { controller, verification, idempotency } = build();
+    verification.reissue.mockResolvedValue({
+      orderId: ORDER_ID,
+      expiresAt: '2026-03-01T12:30:00.000Z',
+    });
+
+    await controller.reissueDeliveryCode(driver, ORDER_ID);
+
+    expect(idempotency.claim).not.toHaveBeenCalled();
+  });
+
+  it('lets the refusal through rather than answering with a stale expiry', async () => {
+    // Inside the cooldown the driver must see the wait. An expiry returned here
+    // would put a keypad back on screen for a code nobody was sent.
+    const { controller, verification } = build();
+    const refusal = AppException.conflict(
+      'RATE_LIMIT_EXCEEDED',
+      'Wait 42 seconds before asking for another code.',
+    );
+    verification.reissue.mockRejectedValue(refusal);
+
+    await expect(controller.reissueDeliveryCode(driver, ORDER_ID)).rejects.toBe(refusal);
+  });
+});
+
+/**
+ * Reporting a problem.
+ *
+ * The brief is explicit that a report must not cancel an order, and the
+ * strongest statement of that at this layer is what the route is *not* wired
+ * to: `OrdersService` is in this controller and the issue routes never touch
+ * it.
+ */
+describe('a driver reporting a delivery problem', () => {
+  const issue = { id: 'issue-1' } as DeliveryIssueDto;
+
+  it('names the session driver and the order from the path, and nothing else', async () => {
+    const { controller, issues } = build();
+    issues.report.mockResolvedValue(issue);
+
+    await expect(
+      controller.reportIssue(driver, ORDER_ID, { type: 'customer_unreachable' }),
+    ).resolves.toBe(issue);
+
+    expect(issues.report).toHaveBeenCalledWith(driver, ORDER_ID, {
+      type: 'customer_unreachable',
+    });
+  });
+
+  it('does not advance or cancel the order it describes', async () => {
+    // The whole point of the feature. A driver stuck at a door reports it and
+    // is still holding the delivery afterwards.
+    const { controller, issues, orders } = build();
+    issues.report.mockResolvedValue(issue);
+
+    await controller.reportIssue(driver, ORDER_ID, {
+      type: 'delivery_attempt_failed',
+      note: 'لا يوجد أحد في الشقة',
+    });
+
+    expect(orders.actAsDriver).not.toHaveBeenCalled();
+  });
+
+  it('reads back only this driver\u2019s reports, whoever the query names', async () => {
+    const { controller, issues } = build();
+    const page = {} as Paginated<DeliveryIssueDto>;
+    issues.listForDriver.mockResolvedValue(page);
+
+    const forged = {
+      page: 1,
+      limit: 20,
+      courierId: '99999999-9999-4999-8999-999999999999',
+    } as DeliveryIssueQuery;
+
+    await expect(controller.listIssues(driver, forged)).resolves.toBe(page);
+
+    expect(issues.listForDriver).toHaveBeenCalledWith(driver, forged);
+  });
+});
+
+/**
+ * The money routes, which are the ones where naming the wrong person is not an
+ * inconvenience but a leak of somebody's pay and somebody's debt.
+ *
+ * All three tests assert the same thing from three angles: the courier these
+ * endpoints answer for is the one the guard resolved, and there is no argument
+ * through which a client could nominate another.
+ */
+describe('a driver reading their own money', () => {
+  const summary = {} as DriverEarningsSummaryDto;
+  const empty = {} as Paginated<CodCollectionDto>;
+
+  it('summarises the session driver, with no id in the request at all', async () => {
+    const { controller, finance } = build();
+    finance.summaryForDriver.mockResolvedValue(summary);
+
+    await controller.earningsSummary(driver, {});
+
+    expect(finance.summaryForDriver).toHaveBeenCalledWith(driver, undefined);
+  });
+
+  it('passes the clock override through, which is all the query carries', async () => {
+    const { controller, finance } = build();
+    finance.summaryForDriver.mockResolvedValue(summary);
+
+    await controller.earningsSummary(driver, { asOf: '2026-03-10T12:00:00.000Z' });
+
+    expect(finance.summaryForDriver).toHaveBeenCalledWith(driver, '2026-03-10T12:00:00.000Z');
+  });
+
+  it('hands collections and settlements the courier record, never the query', async () => {
+    // The shared query schema accepts a `courierId` because branch staff send
+    // one. Here it travels no further than the service, which scopes on the
+    // first argument - so a driver who forges the field reads their own rows.
+    const { controller, finance } = build();
+    finance.listCollectionsForDriver.mockResolvedValue(empty);
+    finance.listSettlementsForDriver.mockResolvedValue(empty);
+
+    const forged = {
+      page: 1,
+      limit: 20,
+      courierId: '99999999-9999-4999-8999-999999999999',
+    } as CollectionQuery;
+
+    await controller.collections(driver, forged);
+    await controller.settlements(driver, forged);
+
+    expect(finance.listCollectionsForDriver).toHaveBeenCalledWith(driver, forged);
+    expect(finance.listSettlementsForDriver).toHaveBeenCalledWith(driver, forged);
   });
 });

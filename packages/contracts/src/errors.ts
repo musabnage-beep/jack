@@ -96,6 +96,18 @@ export const ERROR_CODES = {
   /** The driver has already accepted or declined this assignment. */
   ASSIGNMENT_ALREADY_ANSWERED: 'ASSIGNMENT_ALREADY_ANSWERED',
 
+  // delivery issues
+  /**
+   * The report has already been answered, so there is nothing left to do to it.
+   *
+   * Almost always two people at one dispatch screen, or one person double-tapping
+   * "تم الحل". Distinct from a validation failure: the request was well formed and
+   * the issue is real, it is simply already closed - and reopening it to apply a
+   * second resolution would overwrite the first employee's words with the second
+   * employee's, leaving no record that the first ever answered.
+   */
+  DELIVERY_ISSUE_ALREADY_HANDLED: 'DELIVERY_ISSUE_ALREADY_HANDLED',
+
   // idempotency & concurrency
   IDEMPOTENCY_KEY_REQUIRED: 'IDEMPOTENCY_KEY_REQUIRED',
   IDEMPOTENCY_KEY_CONFLICT: 'IDEMPOTENCY_KEY_CONFLICT',
@@ -110,6 +122,23 @@ export const ERROR_CODES = {
   REFUND_EXCEEDS_PAID_AMOUNT: 'REFUND_EXCEEDS_PAID_AMOUNT',
   /** Distinct from the above: there is no collected money to give back at all. */
   REFUND_NOT_ALLOWED: 'REFUND_NOT_ALLOWED',
+
+  // cash settlement
+  /**
+   * The driver has no cash outstanding, so there is nothing for a settlement to
+   * be about.
+   *
+   * Almost always a duplicate: the first request settled the cash and the second
+   * - a double tap, or a retry after a timeout - finds nothing left. Answering it
+   * with an empty settlement would file a second record of one count.
+   */
+  NOTHING_TO_SETTLE: 'NOTHING_TO_SETTLE',
+  /**
+   * The cash on this order has already been counted in, or written off. Distinct
+   * from NOTHING_TO_SETTLE, which is about a driver; this is about one order
+   * somebody is trying to move a second time.
+   */
+  COLLECTION_ALREADY_CLOSED: 'COLLECTION_ALREADY_CLOSED',
 
   // infrastructure
   RATE_LIMIT_EXCEEDED: 'RATE_LIMIT_EXCEEDED',

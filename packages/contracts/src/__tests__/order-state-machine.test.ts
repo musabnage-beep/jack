@@ -153,10 +153,34 @@ describe('side-effect flags', () => {
     expect(restocking[0]?.action).toBe('cancel');
   });
 
-  it('settles COD exactly once, at delivery', () => {
-    const settling = TRANSITIONS.filter((rule) => rule.settlesCod);
-    expect(settling).toHaveLength(1);
-    expect(settling[0]?.to).toBe('delivered');
+  it('asks for the code on exactly one transition, and only out of arrived', () => {
+    const gated = TRANSITIONS.filter((rule) => rule.requiresDeliveryCode);
+    expect(gated).toHaveLength(1);
+    expect(gated[0]?.to).toBe('delivered');
+    // Only out of `arrived`, so there is no path that ends a delivery with a code
+    // while the driver is still reporting themselves as on the road.
+    expect(gated[0]?.from).toEqual(['arrived']);
+  });
+
+  it('gates the driver and not the branch, on the same action name', () => {
+    const delivering = TRANSITIONS.filter((rule) => rule.action === 'mark_delivered');
+    expect(delivering).toHaveLength(2);
+
+    // The flag lives on the rule rather than on the action precisely because
+    // these two share a name. A client that decided "does this need a code"
+    // from the action would demand one from the branch closing out an order
+    // whose customer is not standing in front of anybody.
+    const driver = delivering.find((rule) => rule.actors.includes('driver'));
+    const staff = delivering.find((rule) => !rule.actors.includes('driver'));
+    expect(driver?.requiresDeliveryCode).toBe(true);
+    expect(staff?.requiresDeliveryCode).toBeUndefined();
+  });
+
+  it('no longer settles payment as a side effect of delivery', () => {
+    // A delivered cash order is not a paid one: the driver is carrying the notes
+    // and the branch has not reconciled them. If this flag ever comes back, the
+    // two facts have been collapsed into one again.
+    expect(TRANSITIONS.some((rule) => 'settlesCod' in rule)).toBe(false);
   });
 });
 

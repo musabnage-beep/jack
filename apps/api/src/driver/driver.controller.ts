@@ -12,22 +12,40 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
+  collectionQuerySchema,
+  deliveryIssueQuerySchema,
   driverEarningsQuerySchema,
   driverOrderActionSchema,
   driverOrderQuerySchema,
   driverShiftSchema,
+  earningsSummaryQuerySchema,
+  reportDeliveryIssueSchema,
+  settlementQuerySchema,
+  type CashSettlementDto,
+  type CodCollectionDto,
+  type CollectionQuery,
+  type DeliveryIssueDto,
+  type DeliveryIssueQuery,
   type DriverEarningsDto,
   type DriverEarningsQuery,
+  type DriverEarningsSummaryDto,
   type DriverOrderActionInput,
   type DriverOrderQuery,
+  type DeliveryCodeIssuedDto,
   type DriverProfileDto,
   type DriverShiftInput,
+  type EarningsSummaryQuery,
   type OrderDto,
   type Paginated,
+  type ReportDeliveryIssueInput,
+  type SettlementQuery,
 } from '@jack/contracts';
 
 import { CurrentDriver, CurrentUser, Roles } from '../auth/decorators';
+import { DeliveryIssuesService } from '../orders/delivery-issues.service';
+import { DeliveryVerificationService } from '../orders/delivery-verification.service';
 import { DriverService } from './driver.service';
+import { FinanceService } from '../finance/finance.service';
 import { IdempotencyService } from '../common/idempotency/idempotency.service';
 import { OrdersService } from '../orders/orders.service';
 import { zodBody, zodQuery } from '../common/validation/zod.pipe';
@@ -67,6 +85,9 @@ export class DriverController {
   constructor(
     private readonly drivers: DriverService,
     private readonly orders: OrdersService,
+    private readonly verification: DeliveryVerificationService,
+    private readonly issues: DeliveryIssuesService,
+    private readonly finance: FinanceService,
     private readonly idempotency: IdempotencyService,
   ) {}
 
@@ -175,6 +196,77 @@ export class DriverController {
     }
   }
 
+  /**
+   * "Send them a new code."
+   *
+   * The driver's escape hatch for the doorstep that did not go to plan: the
+   * customer closed the app, or read it out wrong five times, or the lift took
+   * longer than the code lived. Without this a driver in that position has no
+   * move left except ringing the branch to close the order out for them, which
+   * would make the fallback the normal path and the code theatre.
+   *
+   * It answers the expiry and not the code. The driver's app needs to know how
+   * long to keep a keypad on screen; the one thing it must never learn is what
+   * to type into it. The code goes to the customer's own app, and the push that
+   * nudges them to open it does not carry it either.
+   *
+   * No idempotency key. A repeat is not harmful here - it is the cooldown's
+   * problem, and the cooldown is the defence that makes a four-digit code
+   * defensible at all.
+   */
+  @Post('orders/:orderId/delivery-code')
+  reissueDeliveryCode(
+    @CurrentDriver() driver: RequestDriver,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ): Promise<DeliveryCodeIssuedDto> {
+    return this.verification.reissue(driver, orderId);
+  }
+
+  /* --------------------------------- issues -------------------------------- */
+
+  /**
+   * "Something is wrong with this delivery."
+   *
+   * This route does not change the order, and that is the whole design rather
+   * than a limitation - see `DeliveryIssuesService`. A driver who reports
+   * "العميل لا يرد" is still holding the order and is still expected to be
+   * holding it a minute later; what they have done is put a line on a dispatch
+   * screen so a human can ring the customer while they wait.
+   *
+   * Declared above `GET issues` is unnecessary here - the paths do not overlap -
+   * but it is placed first because it is the route that matters: the read exists
+   * to show the driver that the report landed.
+   *
+   * No idempotency key, and unlike `POST actions` not even an optional one. The
+   * duplicate rule lives in the database: one open report of one kind per driver
+   * per order, enforced by a unique index, answered with the row that already
+   * exists. A key would protect the same thing less well, because it would only
+   * recognise the retry that reused it.
+   */
+  @Post('orders/:orderId/issues')
+  reportIssue(
+    @CurrentDriver() driver: RequestDriver,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body(zodBody(reportDeliveryIssueSchema)) body: ReportDeliveryIssueInput,
+  ): Promise<DeliveryIssueDto> {
+    return this.issues.report(driver, orderId, body);
+  }
+
+  /**
+   * What this driver has reported, and what the branch said back.
+   *
+   * Scoped by `@CurrentDriver()` like everything else here, so the `branchId`
+   * and `courierId` the shared query schema allows are ignored. The app filters
+   * by `orderId` to show a report under the order it belongs to.
+   */
+  @Get('issues')
+  listIssues(
+    @CurrentDriver() driver: RequestDriver,
+    @Query(zodQuery(deliveryIssueQuerySchema)) query: DeliveryIssueQuery,
+  ): Promise<Paginated<DeliveryIssueDto>> {
+    return this.issues.listForDriver(driver, query);
+  }
+
   /* -------------------------------- earnings ------------------------------- */
 
   /**
@@ -187,5 +279,66 @@ export class DriverController {
     @Query(zodQuery(driverEarningsQuerySchema)) query: DriverEarningsQuery,
   ): Promise<DriverEarningsDto> {
     return this.orders.earningsForDriver(driver, query);
+  }
+
+  /**
+   * The home screen's three figures, plus the cash in this driver's pocket.
+   *
+   * Declared after `GET earnings` so neither shadows the other, and kept
+   * separate from it rather than replacing it. `GET earnings` answers an
+   * arbitrary range, which is what a driver checking a specific past week
+   * wants; this answers the three windows the app opens on, computed against
+   * Riyadh midnights so "today" is the driver's today and not the container's.
+   *
+   * `cashInHand` is in here and in none of the windows. It is every unsettled
+   * collection they hold whenever it was taken, because that is the figure they
+   * owe the branch tonight.
+   */
+  @Get('earnings/summary')
+  earningsSummary(
+    @CurrentDriver() driver: RequestDriver,
+    @Query(zodQuery(earningsSummaryQuerySchema)) query: EarningsSummaryQuery,
+  ): Promise<DriverEarningsSummaryDto> {
+    return this.finance.summaryForDriver(driver, query.asOf);
+  }
+
+  /* ---------------------------------- cash --------------------------------- */
+
+  /**
+   * The cash this driver has taken, order by order.
+   *
+   * Read-only, and there is no sibling route that writes one. A collection is
+   * filed by the server in the same transaction that marks the order delivered,
+   * so there is nothing for the app to report; and a driver who could edit the
+   * amount afterwards could reduce it, which is the entire reason the figure is
+   * recorded at the moment of handover rather than at the end of a shift.
+   *
+   * `branchId` and `courierId` in the query schema are ignored here - the
+   * service scopes on the session's courier record - so a driver cannot widen
+   * this to another driver's cash by sending either.
+   */
+  @Get('collections')
+  collections(
+    @CurrentDriver() driver: RequestDriver,
+    @Query(zodQuery(collectionQuerySchema)) query: CollectionQuery,
+  ): Promise<Paginated<CodCollectionDto>> {
+    return this.finance.listCollectionsForDriver(driver, query);
+  }
+
+  /**
+   * Receipts. Proof, in the driver's own app, that a branch said the cash was
+   * counted - which is what they need when a figure is disputed weeks later and
+   * the only other record is in a drawer at the branch.
+   *
+   * Read-only for the same reason as above, and more sharply: a settlement is a
+   * branch employee's statement about a count they performed. A driver writing
+   * one would be signing for their own money.
+   */
+  @Get('settlements')
+  settlements(
+    @CurrentDriver() driver: RequestDriver,
+    @Query(zodQuery(settlementQuerySchema)) query: SettlementQuery,
+  ): Promise<Paginated<CashSettlementDto>> {
+    return this.finance.listSettlementsForDriver(driver, query);
   }
 }

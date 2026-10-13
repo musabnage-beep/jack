@@ -39,6 +39,12 @@ extension OrderStatusLabel on OrderStatus {
 
   /// What the customer is waiting for, in the present tense, for the tracking
   /// header. Empty once there is nothing left to wait for.
+  ///
+  /// `delivered` is the exception and says so in the past tense, because the end
+  /// of the wait is itself worth a sentence: a header that empties out the moment
+  /// a driver walks away leaves the one screen the customer opened to check on
+  /// their order saying nothing about the thing that just happened to it.
+  /// `cancelled` stays empty because the timeline already says so, in red.
   String get progressLine => switch (this) {
     OrderStatus.pending => 'نراجع طلبك الآن',
     OrderStatus.confirmed => 'تم قبول طلبك وسنبدأ التجهيز',
@@ -51,7 +57,7 @@ extension OrderStatusLabel on OrderStatus {
     OrderStatus.pickedUp => 'استلم المندوب طلبك',
     OrderStatus.outForDelivery => 'المندوب في طريقه إليك',
     OrderStatus.arrived => 'المندوب وصل، وهو بانتظارك',
-    OrderStatus.delivered => '',
+    OrderStatus.delivered => 'تم تسليم طلبك بنجاح',
     OrderStatus.cancelled => '',
     OrderStatus.deliveryFailed => 'سنعاود المحاولة، وسيتواصل معك الفرع',
   };

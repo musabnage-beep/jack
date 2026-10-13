@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api/api_exception.dart';
 import '../core/dates.dart';
+import '../core/delivery_code.dart';
 import '../core/distance.dart';
 import '../core/money.dart';
 import '../core/phone.dart';
@@ -13,10 +15,12 @@ import '../core/tracking/route_rules.dart';
 import '../core/tracking/tracking_rules.dart';
 import '../data/orders_repository.dart';
 import '../data/tracking_repository.dart';
+import '../models/delivery_issue.dart';
 import '../models/delivery_route.dart';
 import '../models/enums.dart';
 import '../models/location_fix.dart';
 import '../models/order.dart';
+import '../models/paginated.dart';
 import '../state/async_value.dart';
 import '../state/orders_controller.dart';
 import '../state/shift_controller.dart';
@@ -27,6 +31,7 @@ import '../theme/typography.dart';
 import '../widgets/delivery_map.dart';
 import '../widgets/error_view.dart';
 import '../widgets/order_card.dart';
+import '../widgets/report_issue_sheet.dart';
 import '../widgets/status_pill.dart';
 import '../widgets/tracking_banner.dart';
 
@@ -49,6 +54,15 @@ class OrderDetailScreen extends StatefulWidget {
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
   AsyncValue<Order> _order = const AsyncValue<Order>.loading();
 
+  /// This driver's own reports against this order, oldest first.
+  ///
+  /// Held here rather than inside the card so that filing one can refresh the
+  /// list in the same gesture, and so a failed read of the reports cannot take
+  /// the address off the screen. Empty is both "none filed" and "the read has
+  /// not answered"; the card draws nothing either way, which is right - there
+  /// is no useful difference between the two to a driver standing at a door.
+  List<DeliveryIssue> _issues = const <DeliveryIssue>[];
+
   @override
   void initState() {
     super.initState();
@@ -57,6 +71,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final Order? known = _known();
     if (known != null) _order = AsyncValue<Order>.refreshing(known);
     unawaited(_load());
+    unawaited(_loadIssues());
   }
 
   Order? _known() {
@@ -85,23 +100,67 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     }
   }
 
+  /// Reads the reports filed against this order, and swallows a failure.
+  ///
+  /// Deliberately silent on error. These are a supplement to the order, not the
+  /// order; a driver who cannot reach the network needs the address and the
+  /// phone number, and an error banner over the top of them because a history
+  /// list failed would cost them the delivery to tell them nothing they can act
+  /// on. Pull-to-refresh retries it along with everything else.
+  Future<void> _loadIssues() async {
+    final OrdersRepository repository = context.read<OrdersRepository>();
+    try {
+      final Paginated<DeliveryIssue> page = await repository.issues(
+        orderId: widget.orderId,
+      );
+      if (!mounted) return;
+      setState(() => _issues = page.items);
+    } on ApiException {
+      // Keeps whatever was already on screen.
+    }
+  }
+
+  /// Opens the report sheet, and does nothing to the order either way.
+  ///
+  /// The order is not re-read and the action bar is not relabelled, because
+  /// filing a report changes nothing about the delivery - the branch decides.
+  /// Pretending otherwise here would be the bug the whole feature is shaped to
+  /// avoid.
+  Future<void> _reportIssue() async {
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final DeliveryIssue? filed = await showReportIssueSheet(
+      context,
+      orderId: widget.orderId,
+    );
+    if (filed == null || !mounted) return;
+
+    messenger.showSnackBar(
+      const SnackBar(content: Text('تم إرسال البلاغ للفرع.')),
+    );
+    await _loadIssues();
+  }
+
   /// Reports a step and adopts whatever the server says the order now is.
   Future<void> _report(
     Order order,
     DriverOrderAction action, {
     String? reason,
+    String? deliveryCode,
   }) async {
     final OrdersController orders = context.read<OrdersController>();
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
 
-    final Order? updated = await orders.report(order, action, reason: reason);
+    final Order? updated = await orders.report(
+      order,
+      action,
+      reason: reason,
+      deliveryCode: deliveryCode,
+    );
     if (!mounted) return;
 
     if (updated == null) {
       final ApiException? error = orders.actionError;
-      messenger.showSnackBar(
-        SnackBar(content: Text(error?.message ?? 'تعذر تنفيذ الإجراء.')),
-      );
+      messenger.showSnackBar(SnackBar(content: Text(_refusal(error))));
       // The refusal is usually because the order moved underneath us - the
       // branch cancelled it, or another step already landed. Re-read so the
       // button relabels itself instead of offering the same rejected step.
@@ -117,7 +176,21 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final Order? order = _order.valueOrNull;
 
     return Scaffold(
-      appBar: AppBar(title: Text(order?.orderNumber ?? 'الطلب')),
+      appBar: AppBar(
+        title: Text(order?.orderNumber ?? 'الطلب'),
+        actions: <Widget>[
+          // In the bar and not in the action bar below, which carries the one
+          // step that moves the delivery forward. A report is not a step, and
+          // a driver reaching for "تم التسليم" must not find "الإبلاغ عن
+          // مشكلة" under their thumb.
+          if (order != null)
+            IconButton(
+              onPressed: _reportIssue,
+              tooltip: 'الإبلاغ عن مشكلة',
+              icon: const Icon(Icons.report_problem_outlined),
+            ),
+        ],
+      ),
       body: switch (_order) {
         AsyncFailure<Order>(:final ApiException error) => ErrorView(
           error: error,
@@ -127,8 +200,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           child: CircularProgressIndicator(),
         ),
         _ => RefreshIndicator(
-          onRefresh: _load,
-          child: _Body(order: order),
+          onRefresh: () async {
+            await _load();
+            await _loadIssues();
+          },
+          child: _Body(order: order, issues: _issues),
         ),
       },
       bottomNavigationBar: order == null
@@ -139,9 +215,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.order});
+  const _Body({required this.order, required this.issues});
 
   final Order order;
+
+  /// This driver's reports against this order. Empty draws nothing.
+  final List<DeliveryIssue> issues;
 
   @override
   Widget build(BuildContext context) {
@@ -200,6 +279,14 @@ class _Body extends StatelessWidget {
         if (order.notes != null && order.notes!.trim().isNotEmpty) ...<Widget>[
           const SizedBox(height: Space.lg),
           _NoteCard(note: order.notes!),
+        ],
+
+        // Above the items, because a driver who has already reported something
+        // opens this screen to find out what came back - and a reply that sat
+        // under a list of groceries would be a reply they never read.
+        if (issues.isNotEmpty) ...<Widget>[
+          const SizedBox(height: Space.lg),
+          _IssuesCard(issues: issues),
         ],
 
         const SizedBox(height: Space.lg),
@@ -715,6 +802,112 @@ class _NoteCard extends StatelessWidget {
   }
 }
 
+/// What this driver has already reported about this order, and what came back.
+///
+/// The reply half is the point. Without it a report is a message sent into a
+/// building: the driver has no way to tell a branch that has not looked yet
+/// from one that looked and decided, so they report again, and a dispatcher
+/// ends up with four rows describing one doorbell. Showing the status and the
+/// employee's answer here closes the loop on the screen they reported from.
+class _IssuesCard extends StatelessWidget {
+  const _IssuesCard({required this.issues});
+
+  final List<DeliveryIssue> issues;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextTheme text = Theme.of(context).textTheme;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(Space.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text('بلاغاتك عن هذا الطلب', style: text.titleSmall),
+            for (final DeliveryIssue issue in issues) ...<Widget>[
+              const SizedBox(height: Space.md),
+              _IssueRow(issue: issue),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One report: what was said, when, where it got to, and the answer.
+class _IssueRow extends StatelessWidget {
+  const _IssueRow({required this.issue});
+
+  final DeliveryIssue issue;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors c = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+    final String? note = issue.note;
+    final String? resolution = issue.resolution;
+    final String? handledBy = issue.handledByName;
+
+    // Amber while it is still somebody's to pick up, green once it is closed.
+    // Never red: a report is not an error, and a driver who filed one did the
+    // right thing.
+    final bool open = issue.status.isOpen;
+    final Color tint = open ? c.warningSurface : c.successSurface;
+    final Color ink = open ? c.warning : c.success;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(Space.md),
+      decoration: BoxDecoration(color: tint, borderRadius: Radii.fieldRadius),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  issue.type.label,
+                  style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(
+                issue.status.label,
+                style: text.labelSmall?.copyWith(
+                  color: ink,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Space.xxs),
+          Text(
+            formatRelative(issue.createdAt),
+            style: text.bodySmall?.copyWith(color: c.textSecondary),
+          ),
+          if (note != null && note.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: Space.xs),
+            Text(note, style: text.bodySmall),
+          ],
+
+          // The branch's answer, attributed. A name makes the reply something a
+          // driver can follow up on by radio rather than an anonymous verdict.
+          if (resolution != null && resolution.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: Space.sm),
+            Text(
+              handledBy == null ? 'رد الفرع' : 'رد $handledBy',
+              style: text.labelSmall?.copyWith(color: c.textSecondary),
+            ),
+            const SizedBox(height: Space.xxs),
+            Text(resolution, style: text.bodySmall),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// What is in the bag, so the driver can check the handover against it.
 ///
 /// The totals are the server's. Nothing on this screen adds a column up: the
@@ -817,6 +1010,19 @@ class _ItemsCard extends StatelessWidget {
   }
 }
 
+/// Reporting one step, with whatever that step needs alongside it.
+///
+/// Both extras are optional and exactly one applies per action - a reason for a
+/// refusal, a code for a handover - which is why they are named rather than
+/// positional: a call site that passes the wrong one does not compile.
+typedef _ReportStep =
+    Future<void> Function(
+      Order order,
+      DriverOrderAction action, {
+      String? reason,
+      String? deliveryCode,
+    });
+
 /// The one primary action, and the escape hatch.
 ///
 /// Exactly one step is offered at a time, labelled from the order's current
@@ -833,8 +1039,31 @@ class _ActionBar extends StatelessWidget {
   const _ActionBar({required this.order, required this.onReport});
 
   final Order order;
-  final Future<void> Function(Order, DriverOrderAction, {String? reason})
-  onReport;
+  final _ReportStep onReport;
+
+  /// Collects the code the server is about to require, then reports.
+  ///
+  /// The dialogue is the enforcement a button cannot be: there is no path from
+  /// this screen to a delivery without four digits having been typed in, and the
+  /// server refuses the transition anyway if somebody finds one. Both, because a
+  /// check in only one of the two places is a check that drifts.
+  Future<void> _advance(BuildContext context, DriverOrderAction next) async {
+    if (next != DriverOrderAction.markDelivered) {
+      await onReport(order, next);
+      return;
+    }
+
+    final String? code = await showDialog<String>(
+      context: context,
+      // Not dismissible by tapping outside. A driver holding a bag in one hand
+      // taps the edge of the screen often, and losing the keypad mid-handover
+      // reads as the app rejecting the code they just heard.
+      barrierDismissible: false,
+      builder: (BuildContext context) => _DeliveryCodeDialog(order: order),
+    );
+    if (code == null) return;
+    await onReport(order, next, deliveryCode: code);
+  }
 
   /// Collects the reason the server is about to require, then reports.
   ///
@@ -887,7 +1116,7 @@ class _ActionBar extends StatelessWidget {
           SizedBox(
             width: double.infinity,
             child: FilledButton(
-              onPressed: busy ? null : () => unawaited(onReport(order, next)),
+              onPressed: busy ? null : () => unawaited(_advance(context, next)),
               child: busy ? const _ButtonSpinner() : Text(next.label),
             ),
           ),
@@ -927,8 +1156,7 @@ class _AnswerButtons extends StatelessWidget {
 
   final Order order;
   final bool busy;
-  final Future<void> Function(Order, DriverOrderAction, {String? reason})
-  onReport;
+  final _ReportStep onReport;
   final Future<void> Function() onDecline;
 
   @override
@@ -1083,3 +1311,180 @@ class _ReasonDialogState extends State<_ReasonDialog> {
     );
   }
 }
+
+/// The keypad the customer's code is typed into.
+///
+/// It asks the driver to read a number off somebody else's screen, and that is
+/// the point: this app has no idea what the code is, so there is nothing here to
+/// autofill, nothing to validate against, and no way to finish the delivery
+/// without the person at the door having taken part.
+///
+/// Three things are deliberately absent. There is no "I could not get the code"
+/// shortcut, because that shortcut is the whole feature undone - a driver who
+/// genuinely cannot get it reports a failed delivery, which is honest and reaches
+/// the branch. There is no attempts-remaining counter, because the server's own
+/// refusal carries it and a second copy counted on the phone would eventually
+/// disagree with it. And `autofillHints` is not set: the platform's one-time-code
+/// hint reads SMS, this code never travels by SMS, and offering it would only
+/// invite the keyboard to suggest a login code from somewhere else.
+class _DeliveryCodeDialog extends StatefulWidget {
+  const _DeliveryCodeDialog({required this.order});
+
+  final Order order;
+
+  @override
+  State<_DeliveryCodeDialog> createState() => _DeliveryCodeDialogState();
+}
+
+class _DeliveryCodeDialogState extends State<_DeliveryCodeDialog> {
+  final TextEditingController _code = TextEditingController();
+
+  /// The refusal from the last resend, if it was refused.
+  ///
+  /// Shown in place of the blurb rather than as a snackbar, because a snackbar
+  /// behind a modal is a message nobody reads, and "wait a minute" is the only
+  /// thing a driver in that state needs on screen.
+  ApiException? _resendError;
+
+  bool _sent = false;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final String typed = _code.text.trim();
+    if (!isCompleteDeliveryCode(typed)) return;
+    Navigator.of(context).pop(typed);
+  }
+
+  /// Puts a fresh code on the customer's screen.
+  ///
+  /// Clears the field as well. Whatever is typed belongs to a code that no longer
+  /// exists, and submitting it would spend an attempt against the new one for a
+  /// mistake made before that code was minted.
+  Future<void> _resend() async {
+    final OrdersController orders = context.read<OrdersController>();
+    final bool sent = await orders.resendDeliveryCode(widget.order);
+    if (!mounted) return;
+    setState(() {
+      _sent = sent;
+      _resendError = sent ? null : orders.actionError;
+      if (sent) _code.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors c = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+    final bool busy =
+        context.watch<OrdersController>().reportingOrderId == widget.order.id;
+    final ApiException? error = _resendError;
+
+    return AlertDialog(
+      title: const Text('رمز التسليم'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            switch (error) {
+              final ApiException refusal => _resendRefusal(refusal),
+              null when _sent =>
+                'أُرسل رمز جديد. اطلب من العميل فتح التطبيق وقراءته.',
+              null => 'اطلب من العميل الرمز الظاهر في تطبيقه، ثم أدخله هنا.',
+            },
+            style: text.bodyMedium?.copyWith(
+              color: error != null ? c.error : c.textSecondary,
+            ),
+          ),
+          const SizedBox(height: Space.lg),
+          TextField(
+            controller: _code,
+            enabled: !busy,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            textAlign: TextAlign.center,
+            textDirection: TextDirection.ltr,
+            style: text.headlineSmall?.copyWith(
+              letterSpacing: 8,
+              fontFeatures: tabularFigures,
+            ),
+            inputFormatters: <TextInputFormatter>[
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(kDeliveryCodeLength),
+            ],
+            decoration: const InputDecoration(hintText: '----'),
+            // Nothing auto-submits on the fourth digit, unlike the login screen.
+            // There a wrong code costs a resend; here it costs one of five
+            // attempts against the code a customer is holding, so the last act
+            // before spending one is always a deliberate tap.
+            onChanged: (String _) {
+              if (_resendError == null && !_sent) return;
+              setState(() {
+                _resendError = null;
+                _sent = false;
+              });
+            },
+            onSubmitted: (String _) => _submit(),
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: busy ? null : () => unawaited(_resend()),
+          child: const Text('إرسال رمز جديد'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('إلغاء'),
+        ),
+        // Disabled until four digits are in, which is the one check this app is
+        // allowed to make: a short code would be refused by the server's own
+        // validation pipe, but refused *after* travelling, and a driver watching
+        // a spinner for a typo is a driver who distrusts the keypad.
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _code,
+          builder: (BuildContext context, TextEditingValue value, Widget? _) =>
+              FilledButton(
+                onPressed: busy || !isCompleteDeliveryCode(value.text.trim())
+                    ? null
+                    : _submit,
+                child: const Text('تأكيد التسليم'),
+              ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Why a step was refused, in words that say what to do next.
+///
+/// The three code failures need three different next moves - try again, ask for
+/// a new code, stop guessing - and collapsing them into one sentence would leave
+/// a driver pressing the same button at a door. Everything else is the server's
+/// own message, which is already specific about the order moving underneath them.
+String _refusal(ApiException? error) => switch (error?.code) {
+  null => 'تعذر تنفيذ الإجراء.',
+  ErrorCodes.otpInvalid => 'الرمز غير صحيح. تأكد من العميل وأعد الإدخال.',
+  ErrorCodes.otpExpired => 'انتهت صلاحية الرمز. اطلب رمزاً جديداً.',
+  ErrorCodes.otpTooManyAttempts =>
+    'محاولات كثيرة على هذا الرمز. اطلب رمزاً جديداً.',
+  _ => error!.message,
+};
+
+/// Why a resend was refused, in words that say what to do next.
+///
+/// The cooldown is the common one by a long way, and it is not a fault: it is the
+/// brute-force defence doing its job. Saying so plainly stops a driver hammering
+/// the button and then ringing the branch about a broken app.
+String _resendRefusal(ApiException error) => switch (error.code) {
+  ErrorCodes.rateLimitExceeded =>
+    'تم إرسال رمز قبل قليل. انتظر دقيقة ثم أعد المحاولة.',
+  ErrorCodes.illegalStatusTransition =>
+    'سجّل وصولك إلى العميل أولاً، ثم اطلب الرمز.',
+  _ => error.message,
+};

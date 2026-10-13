@@ -127,19 +127,33 @@ class OrdersController extends ChangeNotifier {
   /// before it has agreed would be the app inventing a fact about someone's
   /// groceries.
   ///
+  /// [deliveryCode] is the four digits the customer read out at the door. A
+  /// wrong one spends one of five attempts, which is why nothing here ever
+  /// resubmits one on its own: a retry is only ever the same tap reaching the
+  /// server twice, and a second guess has to be a second deliberate tap.
+  ///
   /// Returns the updated order on success, null when it was refused.
   Future<Order?> report(
     Order order,
     DriverOrderAction action, {
     String? reason,
     String? note,
+    String? deliveryCode,
   }) async {
     if (_reporting != null) return null;
     _reporting = order.id;
     _actionError = null;
     notifyListeners();
 
-    final String intent = '${order.id}:${action.wire}';
+    // The code is part of the intent, not just of the request. Two different
+    // guesses are two different taps, and reusing one key across them would have
+    // the server answer the second with the first one's refusal - leaving a
+    // driver who misheard a digit permanently stuck on their own typo.
+    final String intent = <String?>[
+      order.id,
+      action.wire,
+      ?deliveryCode,
+    ].join(':');
     final String key = _attemptKeys[intent] ??= newIdempotencyKey();
 
     try {
@@ -149,6 +163,7 @@ class OrdersController extends ChangeNotifier {
         idempotencyKey: key,
         reason: reason,
         note: note,
+        deliveryCode: deliveryCode,
       );
       _attemptKeys.remove(intent);
       _replace(updated);
@@ -173,6 +188,39 @@ class OrdersController extends ChangeNotifier {
       // driver back to `online`, both of which are server-side facts. Re-reading
       // is how the app learns them rather than deducing them.
       unawaited(_readActive());
+    }
+  }
+
+  /// Asks for a fresh code on the customer's screen.
+  ///
+  /// True when one was sent. A refusal - usually the cooldown - lands in
+  /// [actionError] like any other, because "wait forty seconds" is the answer
+  /// and not an error to be swallowed.
+  ///
+  /// Nothing in the returned value is the code. It cannot be: the server does
+  /// not send it here, and an app that could read it could type it in for itself.
+  Future<bool> resendDeliveryCode(Order order) async {
+    if (_reporting != null) return false;
+    _reporting = order.id;
+    _actionError = null;
+    notifyListeners();
+
+    try {
+      await _orders.reissueDeliveryCode(order.id);
+      // Every previous guess is dead with the previous code, so the driver's
+      // next attempt must not be answered from the key of an older one.
+      _attemptKeys.removeWhere(
+        (String intent, String _) => intent.startsWith(
+          '${order.id}:${DriverOrderAction.markDelivered.wire}',
+        ),
+      );
+      return true;
+    } on ApiException catch (error) {
+      _actionError = error;
+      return false;
+    } finally {
+      _reporting = null;
+      notifyListeners();
     }
   }
 

@@ -142,7 +142,7 @@ export type AddressLabel = (typeof ADDRESS_LABELS)[number];
 export const LOCALES = ['ar', 'en'] as const;
 export type Locale = (typeof LOCALES)[number];
 
-/** Cash on delivery is settled by the employee at the `delivered` transition. */
+/** Cash on delivery: collected by hand at the door, reconciled by the branch after. */
 export const OFFLINE_PAYMENT_METHODS: readonly PaymentMethod[] = ['cod'];
 
 export function isOfflinePaymentMethod(method: PaymentMethod): boolean {

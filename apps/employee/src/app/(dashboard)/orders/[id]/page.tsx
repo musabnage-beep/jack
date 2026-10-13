@@ -4,13 +4,20 @@ import type { ReactNode } from 'react';
 import { Badge } from '@jack/web-kit';
 import { rethrowAsNotFound } from '@jack/web-kit';
 import { Card, CardHeader } from '@jack/web-kit';
-import { DriverTracking, OrderActions, OrderTimeline } from '@jack/web-kit';
+import {
+  DeliveryIssues,
+  DeliveryProof,
+  DriverTracking,
+  OrderActions,
+  OrderTimeline,
+} from '@jack/web-kit';
 import { isTrackingActive } from '@jack/contracts';
 import { mapsBrowserKey } from '@jack/web-kit/server';
-import { runOrderAction } from '../actions';
+import { answerDeliveryIssue, runOrderAction } from '../actions';
 import { dateTime, money } from '@jack/web-kit';
 import {
   fetchCouriers,
+  fetchDeliveryIssues,
   fetchOrder,
   fetchOrderActions,
   fetchOrderHistory,
@@ -37,7 +44,7 @@ export default async function OrderPage({
 }): Promise<ReactNode> {
   const { id } = await params;
 
-  const [order, history, actions, couriers, tracking] = await Promise.all([
+  const [order, history, actions, couriers, tracking, issues] = await Promise.all([
     fetchOrder(id),
     fetchOrderHistory(id),
     fetchOrderActions(id),
@@ -47,6 +54,13 @@ export default async function OrderPage({
     // Likewise the driver's position: the panel is one card on a page whose
     // real job is telling someone what to do with the order next.
     fetchOrderTracking(id).catch(() => null),
+    // And likewise the driver's reports. Caught rather than fatal for the same
+    // reason as the two above, with one difference worth noting: an empty list
+    // here renders as "no reports", so a swallowed failure says something false
+    // rather than nothing. It is still the right trade - the alternative is a
+    // 500 on the page somebody opened to accept an order - but it is why the
+    // card is drawn from `issues.items` only when the read succeeded.
+    fetchDeliveryIssues({ orderId: id }).catch(() => null),
   ]).catch(rethrowAsNotFound);
 
   const address = order.deliveryAddress;
@@ -86,6 +100,22 @@ export default async function OrderPage({
           />
         </div>
       </Card>
+
+      {/* Directly under the actions, and above the items. Somebody opening this
+          page is deciding what to do with the order, and a driver's "العميل لا
+          يرد" is the single most important input to that decision - it cannot
+          sit three cards down beside a list of groceries. Drawn only when there
+          is something to show: a permanently empty panel at the top of every
+          order page is a panel people stop seeing. */}
+      {issues !== null && issues.items.length > 0 && (
+        <Card as="section">
+          <CardHeader
+            title="بلاغات المندوب"
+            description="ما أبلغ عنه المندوب على هذا الطلب. الردّ يصل إليه كتنبيه."
+          />
+          <DeliveryIssues action={answerDeliveryIssue} issues={issues.items} />
+        </Card>
+      )}
 
       <div className="grid gap-lg lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -192,6 +222,12 @@ export default async function OrderPage({
               />
             </Card>
           )}
+
+          {/* Draws itself away to nothing until there is a handover to describe,
+              which is why it sits here unguarded. It replaces the tracking card
+              in practice: one is the order on the road, the other is the order
+              arrived, and they are never both true. */}
+          <DeliveryProof order={order} />
 
           <Card>
             <CardHeader title="سجل الحالة" />

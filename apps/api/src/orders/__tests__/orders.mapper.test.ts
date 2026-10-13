@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { CartLine } from '@jack/contracts';
 import type { Address, Courier, Delivery, OrderItem } from '@prisma/client';
 
-import { toAddressSnapshot, toDriverOrderDto, toOrderDto, toOrderItemData } from '../orders.mapper';
+import {
+  toAddressSnapshot,
+  toCustomerOrderDto,
+  toDriverOrderDto,
+  toOrderDto,
+  toOrderItemData,
+} from '../orders.mapper';
 import type { OrderRow } from '../orders.mapper';
 
 const PLACED = new Date('2026-06-15T10:00:00Z');
@@ -109,6 +115,19 @@ function delivery(
     failureReason: null,
     declineCount: 0,
     lastDeclineReason: null,
+    // Spelled out rather than left off the fixture. A real row always has these
+    // columns, and a test that silently read `undefined` where the database
+    // holds null would pass while the DTO shipped a missing field.
+    verificationCode: null,
+    verificationIssuedAt: null,
+    verificationExpiresAt: null,
+    verificationAttempts: 0,
+    verifiedAt: null,
+    proofLatitude: null,
+    proofLongitude: null,
+    proofImageUrl: null,
+    recipientNote: null,
+    codCollectedAmount: null,
     createdAt: PLACED,
     updatedAt: PLACED,
     ...overrides,
@@ -274,6 +293,153 @@ describe('the delivery leg', () => {
 
   it('leaves it null for an external courier who never reported one', () => {
     expect(toOrderDto(order({ delivery: delivery() })).delivery?.atStoreAt).toBeNull();
+  });
+});
+
+/**
+ * What the handover left behind, for the argument that happens afterwards.
+ *
+ * The brief's rule is that proof is optional and that nothing unnecessary is
+ * collected. Both show up here as absences rather than as fields: there is no
+ * photo unless somebody took one, no position unless tracking had already
+ * reported one, and the code itself is never in the proof at all.
+ */
+describe('the delivery proof', () => {
+  const DELIVERED = new Date('2026-06-15T11:30:00Z');
+
+  it('is absent while the order is still on the road', () => {
+    expect(
+      toOrderDto(order({ delivery: delivery({ arrivedAt: PLACED }) })).delivery?.proof,
+    ).toBeNull();
+  });
+
+  it('exists for a delivery that happened and left nothing else behind', () => {
+    // Keyed off `deliveredAt` and not off whether any proof field is populated.
+    // Deriving it from the contents would make a delivery with no position, no
+    // note and no code indistinguishable from an order still out.
+    const dto = toOrderDto(order({ delivery: delivery({ deliveredAt: DELIVERED }) }));
+
+    expect(dto.delivery?.proof).toEqual({
+      verifiedAt: null,
+      latitude: null,
+      longitude: null,
+      imageUrl: null,
+      recipientNote: null,
+    });
+  });
+
+  it('tells a verified handover apart from one the branch closed out', () => {
+    // The whole point of recording `verifiedAt` separately. Both are legitimate
+    // ways to finish a delivery; a manager asked whether the order really
+    // reached the customer needs to know which one this was.
+    const witnessed = toOrderDto(
+      order({ delivery: delivery({ deliveredAt: DELIVERED, verifiedAt: DELIVERED }) }),
+    );
+    const closedOut = toOrderDto(order({ delivery: delivery({ deliveredAt: DELIVERED }) }));
+
+    expect(witnessed.delivery?.proof?.verifiedAt).toBe('2026-06-15T11:30:00.000Z');
+    expect(closedOut.delivery?.proof?.verifiedAt).toBeNull();
+  });
+
+  it('carries the position that tracking had already reported', () => {
+    const dto = toOrderDto(
+      order({
+        delivery: delivery({
+          deliveredAt: DELIVERED,
+          proofLatitude: 24.7136,
+          proofLongitude: 46.6753,
+        }),
+      }),
+    );
+
+    expect(dto.delivery?.proof).toMatchObject({ latitude: 24.7136, longitude: 46.6753 });
+  });
+
+  it('never carries the code, on any order, in any state', () => {
+    // There is nothing left to prove with it, and a column of yesterday's
+    // doorstep secrets is a column somebody eventually puts on a screen.
+    const dto = toOrderDto(
+      order({
+        delivery: delivery({ deliveredAt: DELIVERED, verificationCode: '4071' }),
+      }),
+    );
+
+    expect(JSON.stringify(dto)).not.toContain('4071');
+  });
+
+  it('reports cash in the driver\u2019s hand without claiming it was banked', () => {
+    // Delivery status is not payment status. The figure is the size of a debt
+    // between a driver and a branch; `paymentStatus` is a separate fact and the
+    // mapper must not quietly reconcile the two.
+    const dto = toOrderDto(
+      order({
+        paymentStatus: 'pending',
+        delivery: delivery({ deliveredAt: DELIVERED, codCollectedAmount: 10_500 }),
+      }),
+    );
+
+    expect(dto.delivery?.codCollectedAmount).toBe(10_500);
+    expect(dto.paymentStatus).toBe('pending');
+  });
+
+  it('reports no cash at all on a card order that was delivered', () => {
+    const dto = toOrderDto(
+      order({ paymentMethod: 'card', delivery: delivery({ deliveredAt: DELIVERED }) }),
+    );
+
+    expect(dto.delivery?.codCollectedAmount).toBeNull();
+  });
+});
+
+/**
+ * Who may read the code the customer reads out at the door.
+ *
+ * The answer is one mapper, and the protection is structural rather than a
+ * convention: `toOrderDto` can only produce null, so every staff and driver
+ * response is safe even if somebody later joins the delivery relation into a
+ * query that did not have it.
+ */
+describe('the delivery code', () => {
+  it('is null on the shared mapper, whatever the row holds', () => {
+    const dto = toOrderDto(
+      order({
+        status: 'arrived',
+        delivery: delivery({ verificationCode: '4071' }),
+      }),
+    );
+
+    expect(dto.deliveryCode).toBeNull();
+  });
+
+  it('is null for the driver, who is the one person who must not have it', () => {
+    // An app that can read the code is an app that can fill its own keypad in,
+    // and the keypad is the only thing standing between a driver and a delivery
+    // closed from the car park.
+    const dto = toDriverOrderDto(
+      order({
+        status: 'arrived',
+        delivery: delivery({ verificationCode: '4071' }),
+      }),
+    );
+
+    expect(dto.deliveryCode).toBeNull();
+  });
+
+  it('is carried only when asked for by name, for the customer who owns it', () => {
+    expect(toCustomerOrderDto(order({ status: 'arrived' }), '4071').deliveryCode).toBe('4071');
+  });
+
+  it('takes the code as an argument rather than reading the row', () => {
+    // Whether there is a code to show depends on the clock and on the driver
+    // being at the door, which is not a mapping decision. Passing null is how a
+    // caller says "not now" without the mapper having to know the rule.
+    expect(toCustomerOrderDto(order({ status: 'arrived' }), null).deliveryCode).toBeNull();
+  });
+
+  it('changes nothing else about the order', () => {
+    const row = order({ status: 'arrived', items: [item()] });
+
+    expect(toCustomerOrderDto(row, '4071')).toEqual({ ...toOrderDto(row), deliveryCode: '4071' });
   });
 });
 

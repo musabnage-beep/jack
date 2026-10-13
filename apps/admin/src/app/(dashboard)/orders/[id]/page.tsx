@@ -5,6 +5,7 @@ import {
   Badge,
   Card,
   CardHeader,
+  DeliveryProof,
   DriverTracking,
   ORDER_STATUS_LABELS,
   ORDER_STATUS_TONE,
@@ -212,6 +213,12 @@ export default async function OrderPage({
               />
             </Card>
           )}
+
+          {/* Draws itself away to nothing until there is a handover to describe,
+              so it needs no guard here. It is the other half of the tracking
+              card: one is the order on the road, the other is the order
+              arrived, and they are never both true. */}
+          <DeliveryProof order={order} />
 
           <Card>
             <CardHeader title="سجل الحالة" />

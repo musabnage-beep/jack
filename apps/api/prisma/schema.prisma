@@ -90,6 +90,49 @@ enum PaymentStatus {
   partially_refunded
 }
 
+/// The life of one order's worth of cash on delivery.
+///
+/// Every row starts `collected` - it is written at the handover and at no other
+/// time, so a row that exists is money that changed hands. `settled` is the
+/// branch having counted it in, and it is the only state in which the business
+/// actually has the notes. `voided` is for the order refunded or written off
+/// after the fact: the money stops being owed as takings, and marking it settled
+/// would credit a till that never saw it.
+///
+/// There is no state meaning "cash we expect eventually". That would be a claim
+/// about an order, and orders are what the orders table is for.
+enum CodCollectionStatus {
+  collected
+  settled
+  voided
+}
+
+/// The seven things a driver reports when a delivery stops going to plan.
+///
+/// A closed list rather than free text because the question a supervisor asks at
+/// the end of a week - which addresses keep failing - needs a column and not
+/// three hundred sentences. The note carries the particulars.
+enum DeliveryIssueType {
+  customer_unreachable
+  wrong_address
+  customer_postponed
+  store_delayed
+  delivery_attempt_failed
+  order_problem
+  other
+}
+
+/// Where a reported problem stands.
+///
+/// Notably absent: anything that closes the order. Resolving an issue and
+/// cancelling a delivery are different acts through different routes, and
+/// collapsing them is how an order ends up cancelled by a timer nobody pressed.
+enum DeliveryIssueStatus {
+  open
+  acknowledged
+  resolved
+}
+
 enum FulfillmentType {
   delivery
   pickup
@@ -197,6 +240,9 @@ model User {
   auditLogs          AuditLog[]
   notifications      Notification[]
   refundsRequested   Refund[]            @relation("RefundRequestedBy")
+  cashSettlements    CashSettlement[]    @relation("CashSettledBy")
+  cashVoided         CodCollection[]     @relation("CashVoidedBy")
+  issuesHandled      DeliveryIssue[]     @relation("DeliveryIssueHandledBy")
 
   /// Set only on a `driver` account. The courier record is the delivery identity;
   /// this is the credential attached to it.
@@ -317,6 +363,9 @@ model Branch {
   orders             Order[]
   couriers           Courier[]
   couponBranches     CouponBranch[]
+  codCollections     CodCollection[]
+  cashSettlements    CashSettlement[]
+  deliveryIssues     DeliveryIssue[]
 
   @@index([isActive, deletedAt])
   @@map("branches")
@@ -562,6 +611,8 @@ model Order {
   refunds            Refund[]
   inventoryMovements InventoryMovement[]
   couponRedemptions  CouponRedemption[]
+  codCollection      CodCollection?
+  deliveryIssues     DeliveryIssue[]
 
   @@index([branchId, status, placedAt])
   @@index([customerId, placedAt])
@@ -662,8 +713,11 @@ model Courier {
   updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
 
-  deliveries Delivery[]
-  locations  DeliveryLocation[]
+  deliveries  Delivery[]
+  locations   DeliveryLocation[]
+  collections CodCollection[]
+  settlements CashSettlement[]
+  issues      DeliveryIssue[]
 
   @@unique([branchId, phone])
   @@index([branchId, isActive])
@@ -708,12 +762,69 @@ model Delivery {
   declineCount      Int     @default(0) @map("decline_count")
   lastDeclineReason String? @map("last_decline_reason") @db.VarChar(300)
 
+  /// The code the customer reads out at their own door, and the budget for
+  /// guessing it.
+  ///
+  /// Issued when the driver reports arriving, and only then: the code is about
+  /// one visit, so a code that existed before anyone was outside would be a code
+  /// about nothing. Stored as the customer will read it rather than hashed -
+  /// `packages/contracts/src/delivery-verification.ts` sets out why a hash over
+  /// four digits is the appearance of a defence and not one, and what the real
+  /// defences are.
+  ///
+  /// It is never carried in the driver's or the branch's view of the order. The
+  /// only mapper that reads this column is the customer's own.
+  verificationCode      String?   @map("verification_code") @db.VarChar(8)
+  verificationIssuedAt  DateTime? @map("verification_issued_at") @db.Timestamptz(3)
+  verificationExpiresAt DateTime? @map("verification_expires_at") @db.Timestamptz(3)
+  /// Wrong guesses against the code currently issued. Reset by a reissue, never
+  /// by a correct answer - a driver who gets it right on the fifth attempt has
+  /// still had four wrong ones, and the next code should not start from zero
+  /// because of it.
+  verificationAttempts  Int       @default(0) @map("verification_attempts")
+  /// When the customer's code was accepted. Null on a delivery the branch closed
+  /// out itself, which is how the two kinds of completion stay distinguishable
+  /// for as long as the order exists.
+  verifiedAt            DateTime? @map("verified_at") @db.Timestamptz(3)
+
   /// Proof of delivery captured by the employee or courier hand-off.
   proofImageUrl String? @map("proof_image_url") @db.VarChar(500)
   recipientNote String? @map("recipient_note") @db.VarChar(300)
+  /// Where the driver's phone last placed them, copied out of the five live
+  /// tracking columns below at the instant of the handover.
+  ///
+  /// Nothing is collected for this. The position was already arriving every few
+  /// seconds to draw the customer's map and is about to be erased when the
+  /// courier is released; this takes the last reading as it goes past. Null for a
+  /// driver whose phone never reported one, and that is left null rather than
+  /// filled in from the address - a proof that invents its own evidence is worse
+  /// than no proof.
+  proofLatitude  Float? @map("proof_latitude")
+  proofLongitude Float? @map("proof_longitude")
 
-  /// Cash collected for a COD order, in halalas.
+  /// Cash the driver took at the door, in halalas. Null on a card order.
+  ///
+  /// A debt between a driver and a branch, not a payment. Writing it does not
+  /// make the order paid: see `collectsCashOnDelivery` for why handing over notes
+  /// and the business having the money are two events that come apart.
+  ///
+  /// The row in `CodCollection` is the record that gets settled; this column is
+  /// the figure on the delivery proof. They are written in the same transaction
+  /// and agree by construction.
   codCollectedAmount Int? @map("cod_collected_amount")
+
+  /// What the business owes the driver for carrying this order, in halalas.
+  ///
+  /// Snapshotted at the handover from the compensation configuration in force at
+  /// that moment, exactly as `Order.vatBasisPoints` snapshots the tax rate. It is
+  /// never recomputed on read, because a driver's pay for last Tuesday must not
+  /// change because somebody edited a setting this morning - and a payroll figure
+  /// that moves under a dispute is a payroll figure nobody can defend.
+  ///
+  /// Null on every leg that has not been delivered, and on a leg delivered before
+  /// this column existed. Aggregation reads it as zero in both cases, which is
+  /// the honest answer: there is no figure, so there is nothing to pay from it.
+  driverEarning Int? @map("driver_earning")
 
   /// Where the driver last said they were, on this delivery.
   ///
@@ -745,6 +856,70 @@ model Delivery {
 
   @@index([courierId])
   @@map("deliveries")
+}
+
+/// What a driver said went wrong, and what the branch did about it.
+///
+/// A table of its own rather than columns on the delivery, because a delivery
+/// has one of everything and a difficult one collects several of these: the
+/// store was late, then the customer did not answer, then the address turned out
+/// to be the next street. Flattening that onto the leg would keep the last one
+/// and lose the story, and the story is what a supervisor is reading.
+///
+/// Nothing in here changes the order. There is no column that cancels, fails or
+/// releases anything, and the service that writes these rows does not touch the
+/// order table at all - a report is a message to a human, and the human decides.
+model DeliveryIssue {
+  id      String @id @default(uuid()) @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  /// Who reported it. `Restrict`, not `SetNull`: a report that no longer names
+  /// its author is a complaint from nobody, and the branch needs to know whose
+  /// run keeps producing these. Couriers are soft-deleted anyway.
+  courierId String  @map("courier_id") @db.Uuid
+  courier   Courier @relation(fields: [courierId], references: [id], onDelete: Restrict)
+
+  /// Copied off the order so a branch's queue is one indexed read rather than a
+  /// join, and so branch isolation can be enforced on this table directly.
+  branchId String @map("branch_id") @db.Uuid
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  type   DeliveryIssueType
+  /// The particulars, in the driver's own words. Required only for `other`,
+  /// where the type says nothing on its own.
+  note   String?             @db.VarChar(500)
+  status DeliveryIssueStatus @default(open)
+
+  /// Non-null exactly while the issue is unresolved, holding
+  /// `orderId:courierId:type`, and set to null when it closes.
+  ///
+  /// This single column is the duplicate rule: Postgres allows any number of
+  /// nulls in a unique index, so a driver cannot have two open reports of one
+  /// kind on one order, while a problem that genuinely recurs after the branch
+  /// dealt with it can be reported again. A constraint on the three columns
+  /// alone would forbid the second report, and the same address being wrong
+  /// twice on two different days is news both times.
+  openKey String? @unique @map("open_key") @db.VarChar(200)
+
+  /// The employee who answered, and what they said. Both null while nobody has.
+  handledById String? @map("handled_by_id") @db.Uuid
+  handledBy   User?   @relation("DeliveryIssueHandledBy", fields: [handledById], references: [id], onDelete: SetNull)
+  /// Required to resolve. A closed report with nothing written beside it is
+  /// indistinguishable, a month later, from one nobody ever read.
+  resolution  String? @db.VarChar(500)
+
+  acknowledgedAt DateTime? @map("acknowledged_at") @db.Timestamptz(3)
+  resolvedAt     DateTime? @map("resolved_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  /// The dispatcher's queue: this branch, still unanswered, oldest first.
+  @@index([branchId, status, createdAt])
+  @@index([orderId, createdAt])
+  @@index([courierId, createdAt])
+  @@map("delivery_issues")
 }
 
 /// The breadcrumb trail of one delivery.
@@ -942,6 +1117,118 @@ model Refund {
 
   @@index([orderId])
   @@map("refunds")
+}
+
+/// ---------------------------------------------------------------- cash
+
+/// Notes a driver took at a door, and whether the branch has them yet.
+///
+/// This table exists because `Order.paymentStatus` cannot answer the question a
+/// branch manager asks at midnight: not "is this order paid" but "which of my
+/// drivers is carrying my money". A cash order is delivered, unpaid, and owed -
+/// three facts at once - and a single status column has to pick one.
+///
+/// `orderId` is unique, which is what makes a collection un-duplicatable: the
+/// handover writes one row inside the transaction that marks the order delivered,
+/// so a retried or doubly-tapped delivery cannot produce two claims on the same
+/// cash. Nothing in the API updates `collectedAmount` afterwards - a wrong figure
+/// is a discrepancy to be investigated, not a field to be corrected, and an
+/// editable financial history is one nobody can audit.
+///
+/// `branchId` and `courierId` are stored here rather than reached through the
+/// order and the delivery leg. Both are joins the cash report runs for every row,
+/// and - more to the point - a reassignment rewrites the leg's `courierId`. The
+/// driver who took the money is not necessarily the driver the order ended up
+/// with, and only this copy remembers which.
+model CodCollection {
+  id      String @id @default(uuid()) @db.Uuid
+  orderId String @unique @map("order_id") @db.Uuid
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  branchId String @map("branch_id") @db.Uuid
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  courierId String  @map("courier_id") @db.Uuid
+  courier   Courier @relation(fields: [courierId], references: [id], onDelete: Restrict)
+
+  status CodCollectionStatus @default(collected)
+
+  /// The order total the driver was sent to collect, in halalas.
+  expectedAmount  Int      @map("expected_amount")
+  /// What they reported taking. Equal to the above on every ordinary handover;
+  /// recorded separately because the case where it is not is the only reason
+  /// anybody opens the cash screen.
+  collectedAmount Int      @map("collected_amount")
+  collectedAt     DateTime @map("collected_at") @db.Timestamptz(3)
+
+  /// The count this cash was part of. Null until a branch counts it in, and the
+  /// reason a second settlement of the same cash is impossible: the settle
+  /// statement only matches rows where this is still null.
+  settlementId String?         @map("settlement_id") @db.Uuid
+  settlement   CashSettlement? @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+
+  /// Why this cash stopped being owed without ever reaching a till - the order
+  /// was written off, or refunded in cash at the counter. Required to void, and
+  /// stored rather than audited elsewhere because the figure it erases is a debt
+  /// and an erased debt with no reason attached is indistinguishable from theft.
+  voidedAt   DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidReason String?   @map("void_reason") @db.VarChar(300)
+  voidedById String?   @map("voided_by_id") @db.Uuid
+  voidedBy   User?     @relation("CashVoidedBy", fields: [voidedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  /// The branch's chase list: whose cash, still outstanding, oldest first.
+  @@index([branchId, status, collectedAt])
+  @@index([courierId, status])
+  @@map("cod_collections")
+}
+
+/// A branch counting one driver's cash in.
+///
+/// The record of a human event: a driver emptied their jacket onto a counter and
+/// an employee agreed with the total. `totalAmount` and `collectionCount` are
+/// summed by the server from the rows it actually moved, never sent by a client,
+/// because a settlement whose total the client names is a settlement the client
+/// can understate - and an understated settlement looks exactly like a correct
+/// one.
+///
+/// Settlements are append-only. There is no endpoint that edits or deletes one;
+/// a miscount is corrected by voiding the collections and counting again, which
+/// leaves both records in place. That is the point of a financial trail.
+///
+/// `settledById` is nullable only so that retiring an employee does not take
+/// their shift's settlements with them.
+model CashSettlement {
+  id String @id @default(uuid()) @db.Uuid
+
+  branchId String @map("branch_id") @db.Uuid
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  courierId String  @map("courier_id") @db.Uuid
+  courier   Courier @relation(fields: [courierId], references: [id], onDelete: Restrict)
+
+  /// Halalas. The sum of the collections below, computed under the same lock.
+  totalAmount     Int @map("total_amount")
+  collectionCount Int @map("collection_count")
+
+  settledAt   DateTime @default(now()) @map("settled_at") @db.Timestamptz(3)
+  settledById String?  @map("settled_by_id") @db.Uuid
+  settledBy   User?    @relation("CashSettledBy", fields: [settledById], references: [id], onDelete: SetNull)
+
+  /// Whatever the branch wrote on the slip - a till number, a deposit reference.
+  /// Evidence for a human; nothing parses it.
+  reference String? @db.VarChar(120)
+  note      String? @db.VarChar(300)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  collections CodCollection[]
+
+  @@index([branchId, settledAt])
+  @@index([courierId, settledAt])
+  @@map("cash_settlements")
 }
 
 /// ---------------------------------------------------------------- platform

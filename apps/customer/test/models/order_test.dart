@@ -9,6 +9,7 @@ Map<String, Object?> orderJson({
   String fulfillmentType = 'delivery',
   Object? deliveryAddress = _absent,
   List<Object?>? items,
+  Object? deliveryCode = _absent,
 }) => <String, Object?>{
   'id': 'ord_1',
   'orderNumber': 'JM-250829-0007',
@@ -55,6 +56,7 @@ Map<String, Object?> orderJson({
   'couponCode': null,
   'notes': null,
   if (deliveryAddress != _absent) 'deliveryAddress': deliveryAddress,
+  if (deliveryCode != _absent) 'deliveryCode': deliveryCode,
   'placedAt': '2026-08-29T09:30:00.000Z',
   'estimatedReadyAt': null,
   'deliveredAt': null,
@@ -125,6 +127,28 @@ void main() {
         Order.fromJson(orderJson(fulfillmentType: 'pickup')).isDelivery,
         isFalse,
       );
+    });
+
+    test('carries the delivery code only while the server sends one', () {
+      // The model does not decide when a code is live. The server sends digits
+      // while this customer's own driver is at the door and null the rest of the
+      // time, and a client that kept the last one it saw would leave a dead code
+      // on screen for half an hour after the handover.
+      expect(
+        Order.fromJson(
+          orderJson(status: 'arrived', deliveryCode: '4071'),
+        ).deliveryCode,
+        '4071',
+      );
+      expect(
+        Order.fromJson(
+          orderJson(status: 'arrived', deliveryCode: null),
+        ).deliveryCode,
+        isNull,
+      );
+      // The ordinary case: the field is simply not in the payload. A parser that
+      // required it would break the orders list, which never sends it at all.
+      expect(Order.fromJson(orderJson()).deliveryCode, isNull);
     });
 
     test('isTrackable stops once the order is finished either way', () {

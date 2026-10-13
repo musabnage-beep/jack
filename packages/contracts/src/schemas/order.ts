@@ -283,6 +283,45 @@ export const orderDeliverySchema = z.object({
   failureReason: z.string().nullable(),
   /** How many drivers have handed this order back. Dispatch needs to know. */
   declineCount: z.number().int().min(0),
+  /**
+   * What the handover left behind, for the argument that happens afterwards.
+   *
+   * Null until the order is delivered, and `verifiedAt` is null on a delivery the
+   * branch closed out itself - which is the point of having it. A manager asked
+   * whether an order really reached the customer can tell the two apart: either
+   * the customer read a code back to the driver at a known minute from a known
+   * place, or somebody at the counter said so. Both are legitimate; they are not
+   * the same answer and the dashboard must not render them as one.
+   */
+  proof: z
+    .object({
+      /** When the customer's own code was accepted. Null if none was used. */
+      verifiedAt: z.string().datetime().nullable(),
+      /**
+       * Where the driver's phone last placed them, copied off the live tracking
+       * columns at the moment of delivery rather than asked for again.
+       *
+       * Nothing is collected for this. The position was already being reported
+       * every few seconds to draw the customer's map, and it is about to be
+       * erased when the courier is released; taking the last reading as it goes
+       * past is the difference between keeping a fact and gathering one.
+       */
+      latitude: z.number().nullable(),
+      longitude: z.number().nullable(),
+      /** Optional, and absent on every delivery nobody needed a picture of. */
+      imageUrl: z.string().nullable(),
+      recipientNote: z.string().nullable(),
+    })
+    .nullable(),
+  /**
+   * Cash the driver took at the door, in halalas. Null on a card order and on any
+   * order where no handover has happened yet.
+   *
+   * Emphatically not a payment status. This is the size of a debt between a driver
+   * and a branch, it is recorded because the driver is carrying the notes, and it
+   * says nothing about whether the branch has received them.
+   */
+  codCollectedAmount: halalasSchema.nullable(),
 });
 export type OrderDeliveryDto = z.infer<typeof orderDeliverySchema>;
 
@@ -327,6 +366,21 @@ export const orderSchema = z.object({
    * number is already on the order's own address block.
    */
   delivery: orderDeliverySchema.nullable(),
+  /**
+   * The code the customer reads out at the door.
+   *
+   * Null for everybody except the customer whose order it is, and null for them
+   * too until a driver is actually standing outside. It is not withheld by
+   * convention: only the customer's own order mapper ever puts a value here, so a
+   * staff or driver response carries the field as `null` by construction rather
+   * than by somebody remembering to strip it.
+   *
+   * On the order rather than behind its own endpoint because the customer's order
+   * screen is already polling this object every few seconds while the delivery is
+   * live. A second route would have been a second thing to authorise, and the code
+   * has to appear on exactly the screen that is already open.
+   */
+  deliveryCode: z.string().nullable(),
   placedAt: z.string().datetime(),
   estimatedReadyAt: z.string().datetime().nullable(),
   deliveredAt: z.string().datetime().nullable(),

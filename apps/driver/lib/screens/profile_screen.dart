@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../app/router.dart';
 import '../core/api/api_exception.dart';
 import '../core/config/env.dart';
 import '../core/dates.dart';
 import '../core/phone.dart';
 import '../models/driver_profile.dart';
+import '../state/push_controller.dart';
 import '../state/session_controller.dart';
 import '../state/shift_controller.dart';
 import '../theme/colors.dart';
@@ -69,6 +72,10 @@ class ProfileScreen extends StatelessWidget {
                     _Row('آخر اتصال', formatRelative(driver.lastActiveAt!)),
                 ],
               ),
+              const SizedBox(height: Space.lg),
+              const _SupportTile(),
+              const SizedBox(height: Space.lg),
+              const _PushStatus(),
               const SizedBox(height: Space.xl2),
               const _SignOutButton(),
               const SizedBox(height: Space.lg),
@@ -202,6 +209,70 @@ class _Section extends StatelessWidget {
   }
 }
 
+/// The way in to الدعم والمساعدة.
+class _SupportTile extends StatelessWidget {
+  const _SupportTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors c = context.colors;
+    return Card(
+      child: ListTile(
+        leading: Icon(Icons.support_agent_outlined, color: c.onPrimarySurface),
+        title: const Text('الدعم والمساعدة'),
+        subtitle: Text(
+          'أرقام وقنوات التواصل المعتمدة',
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: c.textSecondary),
+        ),
+        trailing: Icon(Icons.chevron_left_rounded, color: c.textTertiary),
+        onTap: () => context.go(Routes.support),
+      ),
+    );
+  }
+}
+
+/// Whether this handset can actually be reached.
+///
+/// Shown because the alternative is a driver who believes the phone will buzz
+/// and therefore stops checking. A build with no Firebase project, a handset
+/// without Play Services, and a driver who dismissed the permission prompt all
+/// look identical from the inside of the app - and all three mean "pull to
+/// refresh, nobody is going to tell you".
+class _PushStatus extends StatelessWidget {
+  const _PushStatus();
+
+  @override
+  Widget build(BuildContext context) {
+    final bool available = context.watch<PushController>().available;
+    if (available) return const SizedBox.shrink();
+
+    final JackColors c = context.colors;
+    return Card(
+      color: c.warningSurface,
+      child: Padding(
+        padding: const EdgeInsets.all(Space.lg),
+        child: Row(
+          children: <Widget>[
+            Icon(Icons.notifications_off_outlined, color: c.warning),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Text(
+                'التنبيهات غير مفعّلة على هذا الجهاز. ستظهر الطلبات الجديدة '
+                'عند تحديث قائمة الطلبات.',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: c.warning),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _SignOutButton extends StatefulWidget {
   const _SignOutButton();
 
@@ -236,6 +307,15 @@ class _SignOutButtonState extends State<_SignOutButton> {
     if (yes != true || !mounted) return;
 
     setState(() => _busy = true);
+
+    // Hand the push token back first, while there is still a session to prove
+    // it was this driver's. `DELETE /notifications/devices` is authenticated,
+    // so after `signOut` the app can only delete the token locally and wait for
+    // the server to prune it - which works, but leaves one assignment push
+    // addressed to a handset the driver has walked away from.
+    await context.read<PushController>().retire();
+    if (!mounted) return;
+
     await context.read<SessionController>().signOut();
     // No navigation here. The router's redirect watches the session and moves
     // to the login screen on its own; pushing a route as well would race it.

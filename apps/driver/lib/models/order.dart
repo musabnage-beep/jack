@@ -202,10 +202,14 @@ class Order {
   /// next step, and [awaitsAnswer] is what the screen reads instead. Null again
   /// once the order is closed and nothing is left to report.
   ///
-  /// `out_for_delivery` offers arrival rather than delivery even though the
-  /// server accepts either. Handing over is the last thing that happens, and a
-  /// driver tapping one button per stop should not be able to close an order
-  /// from the road by reaching for the same place their thumb was a moment ago.
+  /// `out_for_delivery` offers arrival and nothing else, and the server now
+  /// agrees rather than merely tolerating it. This used to be the app's manners
+  /// and it is the rule: the code the customer reads out is minted by the arrival
+  /// itself, so delivering straight off the road would be delivering before any
+  /// code existed to be asked for.
+  ///
+  /// `arrived` offers delivery, and that step opens a keypad rather than firing
+  /// the request - see `_DeliveryCodeDialog` on the order screen.
   DriverOrderAction? get nextAction => switch (status) {
     OrderStatus.driverAccepted => DriverOrderAction.markAtStore,
     OrderStatus.driverAtStore => DriverOrderAction.markPickedUp,

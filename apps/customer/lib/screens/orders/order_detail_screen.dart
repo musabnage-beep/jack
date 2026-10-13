@@ -137,6 +137,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               children: <Widget>[
                 _Header(order: order),
                 const SizedBox(height: Space.xl),
+                // Above the map, because there is somebody at the door. Once a
+                // code exists the question has stopped being "where is my
+                // order" and become "what do I say to the person holding it",
+                // and the answer to that must not be below a fold.
+                if (order.deliveryCode != null) ...<Widget>[
+                  _DeliveryCodeCard(code: order.deliveryCode!),
+                  const SizedBox(height: Space.xl),
+                ],
                 // Draws itself away to nothing outside the tracking window, so
                 // there is no gap to close here.
                 DriverTracking(order: order),
@@ -201,6 +209,12 @@ class _Header extends StatelessWidget {
             text: eta != null && order.isTrackable
                 ? '$progress · متوقع ${formatTime(eta)}'
                 : progress,
+            // Green only at the end. Every earlier line is a progress report on
+            // something still owed, and colouring those as success would leave
+            // the one line that is actually good news looking like all the rest.
+            tone: order.status == OrderStatus.delivered
+                ? NoticeTone.success
+                : NoticeTone.info,
             icon: order.status.icon,
           ),
         ],
@@ -213,6 +227,77 @@ class _Header extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// The digits to read out to the person standing outside.
+///
+/// Drawn only while the server is sending a code, which it does only while this
+/// customer's own driver has reported arriving and the code has not expired. The
+/// card therefore appears and disappears on its own as the poll brings a new
+/// order in, and there is nothing here that decides when: a widget that worked
+/// out the expiry for itself would keep a dead code on screen whenever the two
+/// clocks disagreed.
+///
+/// Laid out left-to-right inside an Arabic screen on purpose. A four-digit code
+/// is read aloud in the order it is written, and the driver is typing it into a
+/// keypad that takes it in that order too - mirroring it would be inviting two
+/// people at a door to disagree about which digit came first.
+class _DeliveryCodeCard extends StatelessWidget {
+  const _DeliveryCodeCard({required this.code});
+
+  final String code;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(Space.xl),
+      decoration: BoxDecoration(
+        color: colors.primarySurface,
+        borderRadius: Radii.cardRadius,
+      ),
+      child: Column(
+        children: <Widget>[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Icon(Icons.doorbell_outlined, size: 18, color: colors.primary),
+              const SizedBox(width: Space.sm),
+              Text('رمز التسليم', style: text.labelLarge),
+            ],
+          ),
+          const SizedBox(height: Space.md),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Text(
+              code,
+              style: text.displaySmall?.copyWith(
+                color: colors.primary,
+                letterSpacing: 10,
+                // Tabular figures so the digits sit in fixed-width cells. A
+                // customer reading a proportional "1" next to a "0" out loud
+                // over a door chain should not have to squint at the kerning.
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          const SizedBox(height: Space.md),
+          Text(
+            'اقرأ الرمز للمندوب عند الباب لإتمام التسليم.'
+            '\nلا تشاركه مع أي شخص آخر.',
+            style: text.bodySmall?.copyWith(
+              color: colors.textSecondary,
+              height: 1.6,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
     );
   }
 }
