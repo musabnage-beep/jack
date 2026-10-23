@@ -420,6 +420,45 @@ async function loginCustomer(): Promise<{ accessToken: string; refreshToken: str
   return tokens;
 }
 
+/**
+ * Assigned before the first write to branch hours and awaited from both the
+ * success path and the top-level catch.
+ *
+ * A crashed run that leaves a branch open around the clock is not a harmless
+ * mess: the next harness would silently skip whatever it tests about a closed
+ * branch and report a smaller pass count with no failures.
+ */
+let restoreBranchHours: (() => Promise<void>) | null = null;
+
+/**
+ * Opens the branch under test for the length of the run, remembering exactly
+ * the rows it touched so they can be put back.
+ *
+ * Without this the checkout half of this harness depends on the wall clock: run
+ * it outside the seeded opening window and every checkout answers
+ * `BRANCH_CLOSED`, which proves nothing about the customer app. The server rule
+ * is deliberately left alone - the fixture moves the data the rule reads, which
+ * is the same thing `verify-driver.ts` does, so the production check still runs
+ * exactly as it would for a real customer.
+ */
+async function openBranch(branchId: string): Promise<void> {
+  const original = await prisma.branchHours.findMany({ where: { branchId } });
+
+  restoreBranchHours = async (): Promise<void> => {
+    for (const row of original) {
+      await prisma.branchHours.update({
+        where: { id: row.id },
+        data: { opensAt: row.opensAt, closesAt: row.closesAt, isClosed: row.isClosed },
+      });
+    }
+  };
+
+  await prisma.branchHours.updateMany({
+    where: { branchId },
+    data: { opensAt: '00:00', closesAt: '23:59', isClosed: false },
+  });
+}
+
 async function main(): Promise<void> {
   console.log(`\nCustomer app contract verification against ${BASE}\n`);
 
@@ -462,6 +501,10 @@ async function main(): Promise<void> {
   const branch = branchList[0];
   if (branch === undefined) throw new Error('No branches; run the seed first.');
   const branchId = branch['id'] as string;
+
+  // Done here, as soon as there is a branch to open, so every assertion below
+  // reads the same deterministic fixture rather than the time of day.
+  await openBranch(branchId);
 
   shape('a branch name is a LocalizedText', branch['name'], LOCALIZED);
   shape('and its coordinates parse', branch['coordinates'], {
@@ -902,11 +945,37 @@ async function main(): Promise<void> {
   shape('the order totals parse', order.body['totals'], TOTALS);
   shape('and the frozen address snapshot parses', order.body['deliveryAddress'], ADDRESS_SNAPSHOT);
 
-  const orderId = order.body['id'] as string;
+  // Everything from here to the end of the run is about *this* order, so a
+  // refused checkout has to be reported as a refused checkout. Reaching into
+  // `order.body['totals']` when the body is an error envelope used to throw a
+  // TypeError on an undefined index, which named the line rather than the
+  // reason and lost the tally with it.
+  const orderTotals = order.body['totals'];
+  if (typeof order.body['id'] !== 'string' || !isKind(orderTotals, 'object')) {
+    check('checkout returned an order for the rest of the journey to assert against', false, {
+      status: order.status,
+      code: order.body['code'],
+      message: order.body['message'],
+    });
+    // `code` and `message` are strings on the wire, but `body` is typed loosely
+    // enough that anything else would stringify to [object Object] - and an
+    // error about an error is the last place to lose the reason.
+    const code = order.body['code'];
+    const message = order.body['message'];
+    throw new Error(
+      `Checkout placed no order: HTTP ${String(order.status)} ` +
+        `${typeof code === 'string' ? code : 'no code'} - ` +
+        `${typeof message === 'string' ? message : JSON.stringify(order.body)}. ` +
+        'The order, tracking, cancellation and notification sections below all act on that order, ' +
+        'so they are abandoned rather than reported as passes.',
+    );
+  }
+
+  const orderId = order.body['id'];
   check(
     'the order was priced by the server, matching the quote it was placed against',
-    (order.body['totals'] as Json)['total'] === totals['total'],
-    { order: (order.body['totals'] as Json)['total'], quote: totals['total'] },
+    (orderTotals as Json)['total'] === totals['total'],
+    { order: (orderTotals as Json)['total'], quote: totals['total'] },
   );
   check(
     'a cash order is placed unpaid rather than pretending to be settled',
@@ -1126,6 +1195,8 @@ async function main(): Promise<void> {
     status: afterLogout.status,
     code: afterLogout.body['code'],
   });
+
+  if (restoreBranchHours !== null) await restoreBranchHours();
 }
 
 main()
@@ -1135,7 +1206,18 @@ main()
     process.exit(failed === 0 ? 0 : 1);
   })
   .catch(async (error: unknown) => {
-    await prisma.$disconnect();
     console.error(error);
+    if (restoreBranchHours !== null) {
+      try {
+        await restoreBranchHours();
+        console.error('Branch hours restored.');
+      } catch (restoreError: unknown) {
+        console.error('Could not restore branch hours:', restoreError);
+      }
+    }
+    await prisma.$disconnect();
+    // Printed on this path too: an abandoned run still proved whatever it got
+    // through, and the counts say how far it got.
+    console.log(`\n${String(passed)} passed, ${String(failed)} failed\n`);
     process.exit(1);
   });

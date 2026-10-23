@@ -571,6 +571,11 @@ export class OrdersService {
         // The query above already matched on this driver's courier id, so an
         // order that is no longer theirs reads as missing rather than reaching
         // here. Passing `true` states that rather than re-deriving it.
+        //
+        // That is true of the instant the query ran and no later, which is why
+        // `byCourierId` below re-checks it under the lock: this pre-check exists
+        // to produce the right *message* for a driver answering an assignment
+        // that has moved on, not to be the authority on who holds the order.
         isAssignedDriver: true,
       });
       if (!verdict.allowed) throw AppException.conflict(verdict.code, verdict.message);
@@ -592,6 +597,7 @@ export class OrdersService {
       note: input.note ?? null,
       reason: input.reason ?? null,
       deliveryCodeVerified,
+      byCourierId: driver.id,
       // The answer to a delivered or failed step is an order that has stopped
       // being live work, so it is redacted the same as the history tab would
       // be. A driver who has just handed the bag over does not need the number
@@ -723,6 +729,18 @@ export class OrdersService {
      * the work is done and never the place the decision is made.
      */
     deliveryCodeVerified?: boolean;
+    /**
+     * The courier the caller must still be on, re-checked under the lock.
+     *
+     * Set only for a driver's own steps, where ownership was established by a
+     * query that ran before the lock was taken. That gap is real: a dispatcher
+     * reassigning the order in the same instant commits between the two, and the
+     * driver's request then arrives holding an ownership answer that is no longer
+     * true. Without this it would stamp `acceptedAt` on the new driver's leg -
+     * `recordDeliveryLeg` matches on the order, not the courier - and tell the
+     * branch that somebody who has never seen the order has accepted it.
+     */
+    byCourierId?: string;
     /** How the saved order is rendered back. Drivers get the redacting mapper. */
     map?: (row: OrderRow) => OrderDto;
   }): Promise<OrderDto> {
@@ -771,6 +789,14 @@ export class OrdersService {
       // two places, and the read is one indexed row inside a transaction that
       // is already doing several.
       const holder = await this.holderOf(tx, params.orderId);
+
+      // The same answer a driver gets for an order that was never theirs. By the
+      // time this runs the order has already been taken off them, so "no such
+      // order" is both the honest reply and the one that tells the app to drop
+      // the job off the screen rather than retry it.
+      if (params.byCourierId !== undefined && holder?.courierId !== params.byCourierId) {
+        throw AppException.notFound('Order');
+      }
 
       const now = new Date();
       const data: Prisma.OrderUncheckedUpdateInput = { status: outcome.to };
@@ -1613,11 +1639,20 @@ function transitionException(code: string, message: string): AppException {
 /**
  * The note stored on the audit event. A cancellation's reason is the note worth
  * keeping; anything else uses whatever the employee typed.
+ *
+ * A reassignment is the second case, and for a different reason than the first.
+ * It leaves the status where it was, so `from` and `to` on the event say nothing
+ * at all about what happened - the reason the dispatcher was required to type is
+ * the only thing on the row that does. It is also what carries the event past
+ * the check constraint, which permits a self-transition only when it explains
+ * itself.
  */
 function noteFor(
   rule: TransitionRule,
   params: { note?: string | null; reason?: string | null; courierId?: string | null },
 ): string | null {
-  if (rule.to === 'cancelled') return params.reason ?? params.note ?? null;
+  if (rule.to === 'cancelled' || rule.action === 'reassign_courier') {
+    return params.reason ?? params.note ?? null;
+  }
   return params.note ?? null;
 }
