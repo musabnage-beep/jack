@@ -73,7 +73,7 @@ class EarningsScreen extends StatelessWidget {
 
 /// The one figure the tab was opened for, on the green.
 ///
-/// Shows a dash rather than a zero until the server has answered. "٠٠.٠ ر.س" is
+/// Shows a dash rather than a zero until the server has answered. "0.00 ر.س" is
 /// a statement about a driver's week and a placeholder must not make it.
 class _Hero extends StatelessWidget {
   const _Hero({required this.period, required this.window});
@@ -168,6 +168,7 @@ class _Summary extends StatelessWidget {
             children: <Widget>[
               for (final EarningsPeriod value in EarningsPeriod.values)
                 MetricRow(
+                  icon: Icons.calendar_today_outlined,
                   label: value.label,
                   value: switch (summary.window(value)) {
                     final EarningsWindow w => formatMoney(w.earnings),
@@ -324,7 +325,7 @@ class _Breakdown extends StatelessWidget {
 /// Why the total is the total.
 ///
 /// Both figures come from the server's settings, so a branch that changes what
-/// it pays does not need this app rebuilt - and a driver reading "١٥ ر.س عن كل
+/// it pays does not need this app rebuilt - and a driver reading "15 ر.س عن كل
 /// طلب، زائد نصف أجرة التوصيل" can check their own total.
 class _HowPayWorks extends StatelessWidget {
   const _HowPayWorks(this.compensation);

@@ -5,6 +5,61 @@ import '../theme/colors.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
 
+/// The Jack Market lockup, as the reference designs draw it: the Arabic
+/// wordmark with the green cart mark beside it, the Latin transliteration
+/// underneath, and the tagline below that.
+///
+/// Drawn rather than shipped as an image. The app has no asset bundle, and a
+/// lockup made of text and an icon re-flows with the driver's text scale and
+/// recolours with the theme, which a flattened PNG of the same thing does not.
+class BrandLockup extends StatelessWidget {
+  const BrandLockup({this.showTagline = true, super.key});
+
+  /// "معك .. يصل أكثر". Shown on the sign-in screen, where there is room for
+  /// it, and suppressed anywhere the lockup is only there to identify the app.
+  final bool showTagline;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors c = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+
+    return Column(
+      children: <Widget>[
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Text(
+              'جاك ماركت',
+              style: text.headlineSmall?.copyWith(color: c.textPrimary),
+            ),
+            const SizedBox(width: Space.sm),
+            Icon(Icons.shopping_cart_rounded, size: 30, color: c.primary),
+          ],
+        ),
+        const SizedBox(height: Space.xxs),
+        Text(
+          'JAK MARKET',
+          // The Latin line is a logotype, not a sentence: it reads left to
+          // right even though the screen around it does not.
+          textDirection: TextDirection.ltr,
+          style: text.titleMedium?.copyWith(
+            color: c.textPrimary,
+            letterSpacing: 3,
+          ),
+        ),
+        if (showTagline) ...<Widget>[
+          const SizedBox(height: Space.md),
+          Text(
+            'معك .. يصل أكثر',
+            style: text.titleSmall?.copyWith(color: c.primary),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 /// The filled green app bar worn by screens a driver pushed into.
 ///
 /// An order, the map, a delivered receipt: one job, with a back arrow that

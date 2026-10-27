@@ -91,14 +91,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    _TodayStats(summary: earnings.summary.valueOrNull),
-                    const SizedBox(height: Space.xl),
                     Text(
                       'الطلب الحالي',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: Space.md),
                     _CurrentOrder(orders: orders, driver: driver),
+                    const SizedBox(height: Space.xl),
+                    _TodayStats(summary: earnings.summary.valueOrNull),
                   ],
                 ),
               ),
@@ -331,10 +331,16 @@ class _HeaderNotice extends StatelessWidget {
   }
 }
 
-/// Today's two figures: deliveries made, and pay earned for them.
+/// The day and the week, as four figures under the order in hand.
 ///
-/// Dashes rather than zeros while the figures have not arrived. "٠ طلبات" is a
+/// Dashes rather than zeros while the figures have not arrived. "0 طلبات" is a
 /// claim about the driver's day and a spinner-shaped placeholder is not.
+///
+/// The last tile is "أرباح هذا الشهر" where the reference design says "إجمالي
+/// الأرباح". The server sends three bounded windows and no lifetime total, so
+/// the reference's wording would be a larger claim than the number under it -
+/// and a driver who read it as everything they had ever earned would be owed an
+/// explanation at the end of their second month.
 class _TodayStats extends StatelessWidget {
   const _TodayStats({required this.summary});
 
@@ -343,29 +349,61 @@ class _TodayStats extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final EarningsWindow? today = summary?.window(EarningsPeriod.today);
+    final EarningsWindow? week = summary?.window(EarningsPeriod.week);
+    final EarningsWindow? month = summary?.window(EarningsPeriod.month);
 
-    return Row(
+    return Column(
       children: <Widget>[
-        Expanded(
-          child: StatTile(
-            icon: Icons.local_shipping_outlined,
-            value: today == null ? '—' : formatCount(today.deliveredOrders),
-            label: 'توصيلات اليوم',
-          ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: StatTile(
+                icon: Icons.local_shipping_outlined,
+                value: _count(today),
+                label: 'توصيلات اليوم',
+              ),
+            ),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: StatTile(
+                icon: Icons.payments_outlined,
+                value: _money(today),
+                label: 'أرباح اليوم (ر.س)',
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: Space.md),
-        Expanded(
-          child: StatTile(
-            icon: Icons.payments_outlined,
-            value: today == null
-                ? '—'
-                : formatMoney(today.earnings, withSymbol: false),
-            label: 'أرباح اليوم (ر.س)',
-          ),
+        const SizedBox(height: Space.md),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: StatTile(
+                icon: Icons.event_repeat_outlined,
+                value: _count(week),
+                label: 'توصيلات هذا الأسبوع',
+              ),
+            ),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: StatTile(
+                icon: Icons.account_balance_wallet_outlined,
+                value: _money(month),
+                label: 'أرباح هذا الشهر (ر.س)',
+              ),
+            ),
+          ],
         ),
       ],
     );
   }
+
+  static String _count(EarningsWindow? window) =>
+      window == null ? '—' : formatCount(window.deliveredOrders);
+
+  static String _money(EarningsWindow? window) =>
+      window == null ? '—' : formatMoney(window.earnings, withSymbol: false);
 }
 
 class _CurrentOrder extends StatelessWidget {
