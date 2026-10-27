@@ -32,12 +32,14 @@
 	     a driver being tracked by their employer is entitled to read that from
 	     the system dialog rather than infer it.
 
-	     `request()` in lib/core/tracking/location_source.dart asks twice on
-	     purpose: once for foreground access, then again, which is what promotes
-	     it to Always. iOS answers the second request with the dialog that uses
-	     the second string below, and the driver can decline it and keep
-	     working - the app reports tracking as foreground-only rather than
-	     refusing to proceed. -->
+	     Only the first string is ever shown by this build. geolocator asks for
+	     When In Use whenever NSLocationWhenInUseUsageDescription is present and
+	     never offers the Always upgrade, so the second dialog appears only if
+	     the driver raises the setting themselves. That is not a gap: with the
+	     `location` background mode below, When In Use is enough to keep the
+	     stream running with the screen locked, and the second string is here to
+	     explain the Settings switch to whoever goes looking for it. See
+	     _classify in lib/core/tracking/location_source.dart. -->
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>نستخدم موقعك أثناء التوصيل لإظهار موقع المندوب للعميل وحساب وقت الوصول. لا نقرأ موقعك إلا بعد قبولك طلب توصيل.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
