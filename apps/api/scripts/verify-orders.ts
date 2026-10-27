@@ -721,10 +721,16 @@ async function main(): Promise<void> {
     action: 'mark_courier_assigned',
     courierId: foreignCourier.id,
   });
+  // 409 and a named reason rather than a bare 404. The courier plainly exists -
+  // the dispatcher can see them in the picker - so hiding behind "not found"
+  // would leave an employee staring at a driver they cannot use and no way to
+  // learn why. `assignableForOrder` is built to say "belongs to another branch"
+  // out loud for exactly this reason.
   check(
     'a courier from another branch is not this branch\u2019s to dispatch',
-    wrongBranchCourier.status === 404,
-    wrongBranchCourier.status,
+    wrongBranchCourier.status === 409 &&
+      wrongBranchCourier.body['code'] === 'DRIVER_BRANCH_MISMATCH',
+    wrongBranchCourier.body,
   );
 
   const courier = await prisma.courier.create({
@@ -767,10 +773,27 @@ async function main(): Promise<void> {
 
   const delivered = await call(`/orders/${order.id}`, { token: customerToken });
   const deliveredOrder = delivered.body as unknown as OrderBody;
+  // Still `pending`, and that is the point rather than an oversight. This
+  // assertion used to expect `paid`, back when the delivered transition flipped
+  // a cash order itself. `collectsCashOnDelivery` explains why that was wrong:
+  // the customer handing over notes and the business having the money are two
+  // facts that come apart - the driver who is robbed, the driver who goes home
+  // with the float in their jacket - and merging them left the outstanding cash
+  // list permanently reading zero. The notes are now a debt against the driver,
+  // and `paymentStatus` moves when the branch reconciles at the till.
   check(
-    'cash is settled at the door, because the employee is holding it',
-    deliveredOrder.paymentStatus === 'paid',
+    'the cash is a debt, not a payment, until the branch reconciles',
+    deliveredOrder.paymentStatus === 'pending',
     deliveredOrder.paymentStatus,
+  );
+
+  const collection = await prisma.codCollection.findUnique({ where: { orderId: order.id } });
+  check(
+    'and the notes are filed against the driver who took them',
+    collection?.courierId === courier.id &&
+      collection.collectedAmount === deliveredOrder.totals.total &&
+      collection.status === 'collected',
+    collection,
   );
   check('and the delivery is timestamped', deliveredOrder.deliveredAt !== null);
 

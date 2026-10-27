@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Jack Driver</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>jack_driver</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(FLUTTER_BUILD_NAME)</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<key>CFBundleVersion</key>
+	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<!-- The two permission dialogs this app shows, in the order iOS shows them.
+	     Both strings are displayed verbatim to the driver, so they are written
+	     in the language the app speaks and they say who the position goes to -
+	     a driver being tracked by their employer is entitled to read that from
+	     the system dialog rather than infer it.
+
+	     `request()` in lib/core/tracking/location_source.dart asks twice on
+	     purpose: once for foreground access, then again, which is what promotes
+	     it to Always. iOS answers the second request with the dialog that uses
+	     the second string below, and the driver can decline it and keep
+	     working - the app reports tracking as foreground-only rather than
+	     refusing to proceed. -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>نستخدم موقعك أثناء التوصيل لإظهار موقع المندوب للعميل وحساب وقت الوصول. لا نقرأ موقعك إلا بعد قبولك طلب توصيل.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>السماح بالموقع دائماً يجعل التتبع يستمر والشاشة مقفلة أو التطبيق في الخلفية، حتى تسليم الطلب. التتبع يتوقف تلقائياً عند إنهاء التوصيل أو الخروج من الدوام.</string>
+	<!-- Without this, iOS stops delivering fixes the moment the app leaves the
+	     foreground, and a phone in a jacket pocket is where a motorbike spends
+	     most of a delivery. This is the iOS half of what
+	     FOREGROUND_SERVICE_LOCATION does on Android.
+
+	     `location` only. The app has no `onBackgroundMessage` handler - push is
+	     consumed through `onMessageOpenedApp` and `getInitialMessage`, both of
+	     which need the driver to tap - so declaring `remote-notification` would
+	     be claiming a capability nothing here uses, and App Review reads an
+	     unused background mode as a reason to ask why. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneClassName</key>
+					<string>UIWindowScene</string>
+					<key>UISceneConfigurationName</key>
+					<string>flutter</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<key>UILaunchStoryboardName</key>
+	<string>LaunchScreen</string>
+	<key>UIMainStoryboardFile</key>
+	<string>Main</string>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

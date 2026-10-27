@@ -43,6 +43,6 @@ String formatQuantity(num quantity, {String locale = 'ar'}) {
   return format.format(quantity);
 }
 
-/// A plain count in Arabic-Indic digits, for "٣ طلبات".
+/// A plain count, for "3 طلبات".
 String formatCount(int value, {String locale = 'ar'}) =>
     NumberFormat.decimalPattern(locale).format(value);

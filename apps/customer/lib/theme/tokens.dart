@@ -17,6 +17,15 @@ abstract final class Palette {
   static const Color secondaryPurple = Color(0xFF7C3AED);
   static const Color lavender = Color(0xFFA78BFA);
   static const Color lightLavender = Color(0xFFEDE9FE);
+
+  /// The splash fill, top to bottom.
+  ///
+  /// Sampled off the reference designs, which draw the opening screen as a
+  /// gradient rather than the flat fill this app shipped. It has no counterpart
+  /// in `packages/tokens` on purpose: the dashboards have no splash, so a token
+  /// for one would be a value no web surface could ever use.
+  static const Color brandGradientTop = Color(0xFF6630C6);
+  static const Color brandGradientBottom = Color(0xFF552EB2);
   static const Color darkText = Color(0xFF171322);
   static const Color secondaryText = Color(0xFF6B6575);
   static const Color success = Color(0xFF16A34A);

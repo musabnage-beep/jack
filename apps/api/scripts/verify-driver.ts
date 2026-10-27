@@ -152,16 +152,52 @@ async function loginByOtp(phone: string): Promise<{ tokens: Tokens; role: string
 
 type OrderRef = { id: string; orderNumber: string; branchId: string };
 
-/** One harness-owned address per branch, reused across runs. */
+/** One harness-owned address per branch, reused within a run. */
 const addressCache = new Map<string, string>();
+
+/**
+ * The marker every address this harness writes carries.
+ *
+ * It is what makes an address *this* harness's property rather than the
+ * customer's. The seeded customer is shared with `verify-races`, `verify-e2e`
+ * and `verify-multi-branch`, each of which stamps its own recipient name, so
+ * nothing here can match a row another harness created, and a real saved
+ * address cannot be named this by accident.
+ */
+const HARNESS_RECIPIENT = 'Driver Harness';
+const HARNESS_STREET = 'Harness Street';
+
+/** Metres of slack when deciding an address is "on" a branch. */
+const SAME_PLACE_DEGREES = 0.0001;
+
+/**
+ * Addresses *this process* created, in creation order.
+ *
+ * Only these are ever eligible for deletion. An address adopted from an earlier
+ * run is left exactly where it is: this harness cannot prove it owns the orders
+ * hanging off it, and an address is not the kind of row to delete on a guess.
+ */
+const createdAddressIds: string[] = [];
 
 /**
  * A delivery address the branch under test actually covers.
  *
  * Sits on the branch's own coordinates, because two different branches are in
  * play here and a checkout against the far one would fail `OUT_OF_COVERAGE`
- * rather than reaching the driver rule being tested. Created through the real
- * `POST /addresses` so the coverage check that guards it runs.
+ * rather than reaching the driver rule being tested.
+ *
+ * Adopts the harness's own address for the branch when one already exists.
+ * That is the whole fix for a leak that had been running for weeks: the comment
+ * above has always said "reused across runs", but the cache is in-memory, so
+ * every run used to mint a fresh address and nothing ever removed it. Sixteen
+ * accumulated against a shared customer, and `MAX_ADDRESSES` is 20 - which the
+ * next harness along discovered by being refused at checkout.
+ *
+ * Reuse rather than create-and-delete is deliberate. Most of those addresses
+ * are referenced by delivered orders, and an order's address is the audit trail
+ * of where the thing actually went; deleting it to tidy a fixture would be
+ * destroying history to make a test convenient. Adopting means the steady state
+ * is one address per branch no matter how many times this runs.
  */
 async function addressNear(customerToken: string, branchId: string): Promise<string> {
   const cached = addressCache.get(branchId);
@@ -172,16 +208,43 @@ async function addressNear(customerToken: string, branchId: string): Promise<str
     select: { cityAr: true, latitude: true, longitude: true },
   });
 
+  // Matched on the marker in the database rather than by listing the address
+  // book over HTTP: `GET /addresses` pages the customer's own view and says
+  // nothing about which rows a harness owns.
+  const owned = await prisma.address.findMany({
+    where: {
+      user: { phone: CUSTOMER_PHONE },
+      recipientName: HARNESS_RECIPIENT,
+      deletedAt: null,
+    },
+    select: { id: true, latitude: true, longitude: true },
+    // Oldest first, so every future run adopts the same row rather than
+    // alternating between two and leaving both alive.
+    orderBy: { createdAt: 'asc' },
+  });
+
+  const here = owned.find(
+    (row) =>
+      Math.abs(row.latitude - branch.latitude) < SAME_PLACE_DEGREES &&
+      Math.abs(row.longitude - branch.longitude) < SAME_PLACE_DEGREES,
+  );
+  if (here !== undefined) {
+    addressCache.set(branchId, here.id);
+    return here.id;
+  }
+
+  // Created through the real `POST /addresses` so the coverage check that
+  // guards it runs.
   const created = await call('/addresses', {
     method: 'POST',
     token: customerToken,
     body: {
       label: 'home',
-      recipientName: 'Driver Harness',
+      recipientName: HARNESS_RECIPIENT,
       recipientPhone: CUSTOMER_PHONE,
       city: branch.cityAr,
       district: 'Central',
-      street: 'Harness Street',
+      street: HARNESS_STREET,
       coordinates: { latitude: branch.latitude, longitude: branch.longitude },
     },
   });
@@ -191,7 +254,48 @@ async function addressNear(customerToken: string, branchId: string): Promise<str
 
   const id = created.body['id'] as string;
   addressCache.set(branchId, id);
+  createdAddressIds.push(id);
   return id;
+}
+
+/**
+ * Removes the addresses this run created, and only those.
+ *
+ * Three conditions, all of which must hold, because the customer is shared and
+ * a wrong delete here is somebody's saved address:
+ *
+ *   1. the id was recorded by `addressNear` during *this* process;
+ *   2. the row still carries this harness's marker, so a row that has since
+ *      been edited into something a person uses is left alone;
+ *   3. no order references it. The harness leaves its orders behind on purpose
+ *      - they are the audit trail the assertions just checked - and an order
+ *      must keep pointing at the address it was delivered to.
+ *
+ * An address that fails (3) is reported and kept. It is not a leak: the next
+ * run adopts it by marker instead of creating another, so the count cannot
+ * climb. Safe to call twice, and safe to call when nothing was created.
+ */
+async function releaseCreatedAddresses(): Promise<void> {
+  if (createdAddressIds.length === 0) return;
+
+  const ids = [...createdAddressIds];
+  createdAddressIds.length = 0;
+
+  for (const id of ids) {
+    const row = await prisma.address.findFirst({
+      where: { id, recipientName: HARNESS_RECIPIENT },
+      select: { id: true, _count: { select: { orders: true } } },
+    });
+    if (row === null) continue;
+
+    if (row._count.orders > 0) {
+      console.log(
+        `  kept address ${id}: ${String(row._count.orders)} order(s) reference it, and an order keeps its address`,
+      );
+      continue;
+    }
+    await prisma.address.delete({ where: { id } });
+  }
 }
 
 /**
@@ -679,13 +783,31 @@ async function main(): Promise<void> {
     address,
   );
 
-  for (const action of ['mark_picked_up', 'mark_out_for_delivery']) {
+  // The whole leg, in the order the driver's own app offers it. This used to jump
+  // from `courier_assigned` straight to `mark_picked_up`, which the state machine
+  // refuses for a driver and rightly so: `accept_assignment` and `mark_at_store`
+  // are claims about where a particular person is standing, and skipping them
+  // would let a rider report a pickup from a branch they never reached. Branch
+  // staff keep those shortcuts for the handset that died on the stairs; the
+  // driver whose phone is working does not need them.
+  const legSteps = [
+    ['accept_assignment', 'driver_accepted'],
+    ['mark_at_store', 'driver_at_store'],
+    ['mark_picked_up', 'picked_up'],
+    ['mark_out_for_delivery', 'out_for_delivery'],
+    ['mark_arrived', 'arrived'],
+  ] as const;
+  for (const [action, expected] of legSteps) {
     const step = await call(`/driver/orders/${order.id}/actions`, {
       method: 'POST',
       token,
       body: { action },
     });
-    check(`the driver may report ${action}`, step.status === 200 || step.status === 201, step.body);
+    check(
+      `the driver may report ${action}, reaching ${expected}`,
+      (step.status === 200 || step.status === 201) && step.body['status'] === expected,
+      step.body,
+    );
   }
 
   const forbiddenAction = await call(`/driver/orders/${order.id}/actions`, {
@@ -710,13 +832,64 @@ async function main(): Promise<void> {
     failWithoutReason.status,
   );
 
-  const delivered = await call(`/driver/orders/${order.id}/actions`, {
+  // A driver cannot close the order on their own word. The code was issued by
+  // `mark_arrived` and is carried only on the customer's own view of the order,
+  // which is the entire point: the one witness to a handover is the person
+  // receiving it.
+  const withoutCode = await call(`/driver/orders/${order.id}/actions`, {
     method: 'POST',
     token,
     body: { action: 'mark_delivered' },
   });
   check(
-    'marking it delivered succeeds',
+    'the handover cannot be closed without the code the customer is holding',
+    withoutCode.status === 422 || withoutCode.status === 409,
+    withoutCode.body,
+  );
+
+  const customerView = await call(`/orders/${order.id}`, { token: customerToken });
+  const deliveryCode = customerView.body['deliveryCode'] as string | null;
+  check(
+    'the customer can read the code off their own order, and only they can',
+    typeof deliveryCode === 'string' && deliveryCode.length > 0,
+    deliveryCode,
+  );
+
+  // Derived from the real code rather than hardcoded, and the same length, so
+  // this is a *guess* and not a malformed field. The pipe rejects anything that
+  // could not possibly be a code - a word, eleven digits - before it reaches the
+  // attempt counter, which is deliberate but is not what is being tested here.
+  const guess = (code: string): string =>
+    code.slice(0, -1) + String((Number(code.slice(-1)) + 1) % 10);
+  const wrongDeliveryCode = await call(`/driver/orders/${order.id}/actions`, {
+    method: 'POST',
+    token,
+    body: { action: 'mark_delivered', deliveryCode: guess(deliveryCode ?? '') },
+  });
+  // 400 `OTP_INVALID`, the same answer a wrong login code gets, and the message
+  // says how many of the five attempts are left. Telling the driver the count is
+  // not a leak - they are standing at the door and need to know whether to ask
+  // for a fresh code - and it is the same contract the driver app's keypad reads.
+  check(
+    'a wrong delivery code is refused, and costs one of the five attempts',
+    wrongDeliveryCode.status === 400 && wrongDeliveryCode.body['code'] === 'OTP_INVALID',
+    wrongDeliveryCode.body,
+  );
+
+  const stillOpen = await call(`/driver/orders/${order.id}`, { token });
+  check(
+    'and the order is still open, waiting at the door',
+    stillOpen.body['status'] === 'arrived',
+    stillOpen.body['status'],
+  );
+
+  const delivered = await call(`/driver/orders/${order.id}/actions`, {
+    method: 'POST',
+    token,
+    body: { action: 'mark_delivered', deliveryCode },
+  });
+  check(
+    'marking it delivered succeeds once the code is read out',
     delivered.status === 200 || delivered.status === 201,
     delivered.body,
   );
@@ -725,9 +898,13 @@ async function main(): Promise<void> {
     delivered.body['status'] === 'delivered',
     delivered.body['status'],
   );
+  // Still `pending`, as it is for an employee. This expected `paid` back when
+  // the delivered transition settled a cash order itself; see
+  // `collectsCashOnDelivery` for why handing over notes and the business having
+  // the money were split back into two facts.
   check(
-    'and the cash order settles at the doorstep, as it does for an employee',
-    delivered.body['paymentStatus'] === 'paid',
+    'the cash is a debt against this driver, not a payment',
+    delivered.body['paymentStatus'] === 'pending',
     delivered.body['paymentStatus'],
   );
 
@@ -1024,6 +1201,7 @@ async function main(): Promise<void> {
   /* ------------------------------------------------------------------------ */
 
   if (restoreEnvironment !== null) await restoreEnvironment();
+  await releaseCreatedAddresses();
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
@@ -1064,6 +1242,13 @@ main()
       } catch (restoreError: unknown) {
         console.error('Could not restore branch hours:', restoreError);
       }
+    }
+    // Attempted separately from the hours above: a failure to put the clock
+    // back must not be the reason an address is left behind, or vice versa.
+    try {
+      await releaseCreatedAddresses();
+    } catch (addressError: unknown) {
+      console.error('Could not release harness addresses:', addressError);
     }
   })
   .finally(() => {

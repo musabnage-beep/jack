@@ -76,6 +76,8 @@ class _LoginScreenState extends State<LoginScreen> {
               children: <Widget>[
                 const SizedBox(height: Space.xl5),
                 const Center(child: JackWordmark(size: 72, onDark: false)),
+                const SizedBox(height: Space.lg),
+                const JackLogotype(onDark: false),
                 const SizedBox(height: Space.xl3),
                 Text('أهلاً بك في جاك ماركت', style: text.headlineSmall),
                 const SizedBox(height: Space.sm),

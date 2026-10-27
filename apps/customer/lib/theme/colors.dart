@@ -25,6 +25,8 @@ class JackColors extends ThemeExtension<JackColors> {
     required this.onPrimarySurface,
     required this.secondary,
     required this.accent,
+    required this.brandGradientTop,
+    required this.brandGradientBottom,
     required this.textPrimary,
     required this.textSecondary,
     required this.textTertiary,
@@ -64,6 +66,13 @@ class JackColors extends ThemeExtension<JackColors> {
 
   /// Decorative only. Lavender fails 4.5:1 on white, so it is never text.
   final Color accent;
+
+  /// The splash fill. Identical in both themes, and deliberately so: the opening
+  /// screen is brand chrome rather than a surface, and a customer who has set
+  /// their phone to dark mode has not asked for a different logo. It lives here
+  /// anyway so that no widget ever reaches past [JackColors] into [Palette].
+  final Color brandGradientTop;
+  final Color brandGradientBottom;
 
   final Color textPrimary;
   final Color textSecondary;
@@ -109,6 +118,8 @@ class JackColors extends ThemeExtension<JackColors> {
     onPrimarySurface: Color(0xFF4C1D95),
     secondary: Palette.secondaryPurple,
     accent: Palette.lavender,
+    brandGradientTop: Palette.brandGradientTop,
+    brandGradientBottom: Palette.brandGradientBottom,
     textPrimary: Palette.darkText,
     textSecondary: Palette.secondaryText,
     textTertiary: Palette.neutral500,
@@ -149,6 +160,8 @@ class JackColors extends ThemeExtension<JackColors> {
     onPrimarySurface: Color(0xFFDDD1FB),
     secondary: Color(0xFFA78BFA),
     accent: Color(0xFFC4B0F9),
+    brandGradientTop: Palette.brandGradientTop,
+    brandGradientBottom: Palette.brandGradientBottom,
     textPrimary: Color(0xFFF4F2F8),
     textSecondary: Color(0xFFB9B3C6),
     textTertiary: Color(0xFF918AA1),
@@ -187,6 +200,8 @@ class JackColors extends ThemeExtension<JackColors> {
     Color? onPrimarySurface,
     Color? secondary,
     Color? accent,
+    Color? brandGradientTop,
+    Color? brandGradientBottom,
     Color? textPrimary,
     Color? textSecondary,
     Color? textTertiary,
@@ -222,6 +237,8 @@ class JackColors extends ThemeExtension<JackColors> {
     onPrimarySurface: onPrimarySurface ?? this.onPrimarySurface,
     secondary: secondary ?? this.secondary,
     accent: accent ?? this.accent,
+    brandGradientTop: brandGradientTop ?? this.brandGradientTop,
+    brandGradientBottom: brandGradientBottom ?? this.brandGradientBottom,
     textPrimary: textPrimary ?? this.textPrimary,
     textSecondary: textSecondary ?? this.textSecondary,
     textTertiary: textTertiary ?? this.textTertiary,
@@ -266,6 +283,16 @@ class JackColors extends ThemeExtension<JackColors> {
       )!,
       secondary: Color.lerp(secondary, other.secondary, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
+      brandGradientTop: Color.lerp(
+        brandGradientTop,
+        other.brandGradientTop,
+        t,
+      )!,
+      brandGradientBottom: Color.lerp(
+        brandGradientBottom,
+        other.brandGradientBottom,
+        t,
+      )!,
       textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
       textTertiary: Color.lerp(textTertiary, other.textTertiary, t)!,

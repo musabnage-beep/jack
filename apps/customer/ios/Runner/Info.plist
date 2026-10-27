@@ -33,6 +33,19 @@
 	     rather than a crash - see AppDelegate.swift. -->
 	<key>MapsApiKey</key>
 	<string>$(MAPS_API_KEY)</string>
+	<!-- iOS refuses a location request from an app that has not said why, and
+	     App Review rejects a binary that links the API without this string. It
+	     is shown verbatim in the system dialog, so it is written for the
+	     customer rather than for us, and in the language the rest of the app
+	     speaks.
+
+	     "When in use" is the whole of it. `LocationService` reads the position
+	     once, on demand, to pick the nearest branch and drop a pin on a new
+	     address; there is no stream and nothing to follow, since the store
+	     handles delivery. Adding the Always variant would ask for a movement
+	     history this app has no use for - see lib/core/location.dart. -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>نستخدم موقعك لاختيار أقرب فرع إليك وتعبئة عنوان التوصيل. يمكنك اختيار الفرع وكتابة العنوان يدوياً إذا لم ترغب في ذلك.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

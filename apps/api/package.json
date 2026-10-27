@@ -9,7 +9,6 @@
     "lint": "eslint src prisma scripts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:integration": "vitest run --dir test",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
@@ -28,7 +27,11 @@
     "verify:admin-settings": "tsx scripts/verify-admin-settings.ts",
     "verify:dashboards": "tsx scripts/verify-dashboards.ts",
     "verify:customer-app": "tsx scripts/verify-customer-app.ts",
-    "verify:driver": "tsx scripts/verify-driver.ts"
+    "verify:driver": "tsx scripts/verify-driver.ts",
+    "verify:multi-branch": "tsx scripts/verify-multi-branch.ts",
+    "verify:e2e": "tsx scripts/verify-e2e.ts",
+    "verify:races": "tsx scripts/verify-races.ts",
+    "ops:release-stranded": "tsx scripts/release-stranded-drivers.ts"
   },
   "dependencies": {
     "@jack/contracts": "workspace:*",

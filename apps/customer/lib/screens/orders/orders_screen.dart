@@ -32,8 +32,11 @@ class OrdersScreen extends StatefulWidget {
 class _OrdersScreenState extends State<OrdersScreen> {
   static const Map<String, OrderStatus?> _filters = <String, OrderStatus?>{
     'الكل': null,
-    'قيد التنفيذ': OrderStatus.preparing,
-    'مكتملة': OrderStatus.delivered,
+    // Each label names the status it filters by, rather than a looser category
+    // over it: these chips send `status=preparing` and `status=delivered`, so
+    // "قيد التنفيذ" would promise a wider list than the server returns.
+    'قيد التجهيز': OrderStatus.preparing,
+    'تم التوصيل': OrderStatus.delivered,
     'ملغاة': OrderStatus.cancelled,
   };
 

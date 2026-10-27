@@ -19,6 +19,12 @@ import '../../ui/state_views.dart';
 /// Top-level categories are rows; their children are chips inside the row rather
 /// than a second screen. A two-level drill-down would put "Dairy" and then "Milk"
 /// behind two taps to reach a shelf that a supermarket puts one aisle sign over.
+///
+/// The reference design draws this as a flat three-column grid of tiles with no
+/// hierarchy in it at all. That is kept as rows here because this catalogue
+/// *has* a hierarchy: flattening it would either strand every sub-category or
+/// show "ألبان" and "حليب" side by side as peers, and neither is an improvement
+/// on an aisle sign with its shelves listed underneath.
 class CategoriesScreen extends StatefulWidget {
   const CategoriesScreen({super.key});
 
@@ -55,7 +61,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('التصنيفات')),
+      appBar: AppBar(title: const Text('الأقسام')),
       body: SafeArea(
         child: AsyncView<List<Category>>(
           value: catalog.categories,

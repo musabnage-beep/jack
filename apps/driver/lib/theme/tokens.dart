@@ -20,17 +20,23 @@ abstract final class Palette {
   static const Color softBackground = Color(0xFFF4F7F5);
 
   /// The button green. Every forward action in a delivery wears this.
-  static const Color primaryGreen = Color(0xFF16A34A);
-  static const Color primaryGreenPressed = Color(0xFF15803D);
+  ///
+  /// Sampled from the reference designs, and deeper than the Tailwind green it
+  /// replaced (`#16A34A`). That is not only a brand match: white on the old
+  /// value measured 3.3:1, white on this one measures 4.9:1, so the label on
+  /// the one control a driver presses while standing in the sun now clears
+  /// 4.5:1 instead of missing it.
+  static const Color primaryGreen = Color(0xFF02833F);
+  static const Color primaryGreenPressed = Color(0xFF016B33);
 
   /// The header green. App bars, the home banner and the account banner are
   /// filled with it, which is what makes a Jack screen recognisable at a
   /// glance from a pocket.
-  static const Color brandGreenDark = Color(0xFF0B4F2C);
-  static const Color brandGreenDarker = Color(0xFF083B21);
+  static const Color brandGreenDark = Color(0xFF014E34);
+  static const Color brandGreenDarker = Color(0xFF013825);
 
   /// The soft green the references use behind totals and settled figures.
-  static const Color brandGreenSurface = Color(0xFFE8F6EC);
+  static const Color brandGreenSurface = Color(0xFFE3F8EA);
 
   static const Color darkText = Color(0xFF16211C);
   static const Color secondaryText = Color(0xFF5F6B64);

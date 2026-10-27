@@ -11,6 +11,7 @@ import '../../state/branch_controller.dart';
 import '../../state/session_controller.dart';
 import '../../theme/colors.dart';
 import '../../theme/tokens.dart';
+import '../../ui/brand_chrome.dart';
 
 /// The account, and the two settings that change what the rest of the app does.
 ///
@@ -48,58 +49,69 @@ class ProfileScreen extends StatelessWidget {
     final Branch? branch = context.watch<BranchController>().selected;
     final Customer? customer = session.customer;
 
+    final JackColors colors = context.colors;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('حسابي')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(
-            kScreenPadding,
-            kScreenPadding,
-            kScreenPadding,
-            Space.xl3,
+      appBar: const BrandAppBar(title: Text('حسابي')),
+      body: ListView(
+        padding: EdgeInsets.zero,
+        children: <Widget>[
+          _Identity(customer: customer),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              kScreenPadding,
+              Space.lg,
+              kScreenPadding,
+              Space.xl3,
+            ),
+            child: Column(
+              children: <Widget>[
+                _Tile(
+                  icon: Icons.storefront_outlined,
+                  title: 'الفرع',
+                  subtitle: branch?.name.ar ?? 'لم يتم الاختيار',
+                  onTap: () => context.push('/branches'),
+                ),
+                _Tile(
+                  icon: Icons.location_on_outlined,
+                  title: 'عناويني',
+                  subtitle: 'عناوين التوصيل المحفوظة',
+                  onTap: () => context.push('/addresses'),
+                ),
+                _Tile(
+                  icon: Icons.receipt_long_outlined,
+                  title: 'طلباتي',
+                  subtitle: 'سجل الطلبات والفواتير',
+                  onTap: () => context.go('/orders'),
+                ),
+                if (branch != null) ...<Widget>[
+                  const SizedBox(height: Space.xl),
+                  _BranchFacts(branch: branch),
+                ],
+                const SizedBox(height: Space.xl),
+                OutlinedButton.icon(
+                  onPressed: () => unawaited(_confirmSignOut(context)),
+                  icon: const Icon(Icons.logout_rounded, size: 18),
+                  label: const Text('تسجيل الخروج'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: colors.error,
+                    minimumSize: const Size.fromHeight(ControlHeight.md),
+                  ),
+                ),
+              ],
+            ),
           ),
-          children: <Widget>[
-            _Identity(customer: customer),
-            const SizedBox(height: Space.xl),
-            _Tile(
-              icon: Icons.storefront_outlined,
-              title: 'الفرع',
-              subtitle: branch?.name.ar ?? 'لم يتم الاختيار',
-              onTap: () => context.push('/branches'),
-            ),
-            _Tile(
-              icon: Icons.location_on_outlined,
-              title: 'عناويني',
-              subtitle: 'عناوين التوصيل المحفوظة',
-              onTap: () => context.push('/addresses'),
-            ),
-            _Tile(
-              icon: Icons.receipt_long_outlined,
-              title: 'طلباتي',
-              subtitle: 'سجل الطلبات والفواتير',
-              onTap: () => context.go('/orders'),
-            ),
-            if (branch != null) ...<Widget>[
-              const SizedBox(height: Space.xl),
-              _BranchFacts(branch: branch),
-            ],
-            const SizedBox(height: Space.xl),
-            OutlinedButton.icon(
-              onPressed: () => unawaited(_confirmSignOut(context)),
-              icon: const Icon(Icons.logout_rounded, size: 18),
-              label: const Text('تسجيل الخروج'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: context.colors.error,
-                minimumSize: const Size.fromHeight(ControlHeight.md),
-              ),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }
 }
 
+/// Who is signed in, on the brand banner the reference design puts at the top
+/// of this screen.
+///
+/// It runs straight out of the app bar with no gap and no rounding, so the two
+/// read as one purple header rather than a bar with a card stuck under it.
 class _Identity extends StatelessWidget {
   const _Identity({required this.customer});
 
@@ -111,45 +123,57 @@ class _Identity extends StatelessWidget {
     final TextTheme text = Theme.of(context).textTheme;
     final Customer? person = customer;
 
-    return Row(
-      children: <Widget>[
-        CircleAvatar(
-          radius: 28,
-          backgroundColor: colors.primarySurface,
-          child: Text(
-            person == null || person.firstName.isEmpty
-                ? '؟'
-                : person.firstName.characters.first,
-            style: text.titleLarge?.copyWith(color: colors.primary),
+    return Container(
+      width: double.infinity,
+      color: colors.primary,
+      padding: const EdgeInsets.fromLTRB(
+        kScreenPadding,
+        0,
+        kScreenPadding,
+        Space.xl2,
+      ),
+      child: Row(
+        children: <Widget>[
+          CircleAvatar(
+            radius: 32,
+            backgroundColor: colors.onPrimary,
+            child: Text(
+              person == null || person.firstName.isEmpty
+                  ? '؟'
+                  : person.firstName.characters.first,
+              style: text.headlineSmall?.copyWith(color: colors.primary),
+            ),
           ),
-        ),
-        const SizedBox(width: Space.lg),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                person?.fullName.isNotEmpty ?? false
-                    ? person!.fullName
-                    : 'عميل جاك',
-                style: text.titleMedium,
-              ),
-              const SizedBox(height: Space.xxs),
-              // Latin digits in an Arabic paragraph get reordered by the
-              // bidi algorithm unless the run is pinned, which turns
-              // +966501234567 into nonsense.
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: Text(
-                  person?.phone ?? '',
-                  style: text.bodySmall?.copyWith(color: colors.textSecondary),
-                  textAlign: TextAlign.left,
+          const SizedBox(width: Space.lg),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  person?.fullName.isNotEmpty ?? false
+                      ? person!.fullName
+                      : 'عميل جاك',
+                  style: text.titleMedium?.copyWith(color: colors.onPrimary),
                 ),
-              ),
-            ],
+                const SizedBox(height: Space.xxs),
+                // Latin digits in an Arabic paragraph get reordered by the
+                // bidi algorithm unless the run is pinned, which turns
+                // +966501234567 into nonsense.
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(
+                    person?.phone ?? '',
+                    style: text.bodySmall?.copyWith(
+                      color: colors.onPrimary.withValues(alpha: 0.85),
+                    ),
+                    textAlign: TextAlign.left,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

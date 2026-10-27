@@ -1,0 +1,28 @@
+# The Docker build context is the repository root, so everything below would
+# otherwise be uploaded to the daemon on every build.
+
+.git
+.github
+.turbo
+**/.turbo
+**/node_modules
+**/dist
+**/.next
+
+# Secrets. These must never enter an image layer - production configuration
+# arrives from Secrets Manager at runtime, not from a file baked into the build.
+.env
+**/.env
+!.env.example
+
+# The embedded-postgres data directory used by `pnpm db:local`.
+apps/api/.pgdata
+
+# Flutter apps are not part of the server image.
+apps/customer
+apps/driver
+
+**/build
+**/*.apk
+**/*.ipa
+**/coverage

@@ -12,6 +12,7 @@ import '../state/session_controller.dart';
 import '../theme/colors.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
+import '../widgets/brand_chrome.dart';
 
 /// Phone number, then code. Nothing else.
 ///
@@ -74,21 +75,25 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      const SizedBox(height: Space.xl6),
+                      const SizedBox(height: Space.xl3),
+                      const BrandLockup(),
+                      const SizedBox(height: Space.xl2),
+                      const _DeliveryMark(),
+                      const SizedBox(height: Space.xl2),
                       Text(
-                        'جاك',
-                        style: Theme.of(context).textTheme.displaySmall,
+                        'تطبيق السائق',
+                        style: Theme.of(context).textTheme.titleLarge,
                         textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: Space.sm),
+                      const SizedBox(height: Space.xs),
                       Text(
-                        'تطبيق المندوب',
+                        'سجّل الدخول للمتابعة',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: context.colors.textSecondary,
                         ),
                         textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: Space.xl4),
+                      const SizedBox(height: Space.xl2),
                       // Only when the server ended the session, and only until
                       // the driver signs in again.
                       if (context.watch<SessionController>().expired)
@@ -111,6 +116,33 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
         ),
+      ),
+    );
+  }
+}
+
+/// The illustration band the references put between the lockup and the form.
+///
+/// A van on a pale green field, drawn from the icon set rather than shipped as
+/// artwork. It carries no information - it is there so the first screen of the
+/// app is not a wordmark above an empty text field - which is also why it is
+/// hidden from screen readers rather than given a label to read out.
+class _DeliveryMark extends StatelessWidget {
+  const _DeliveryMark();
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors c = context.colors;
+
+    return ExcludeSemantics(
+      child: Container(
+        height: 132,
+        decoration: BoxDecoration(
+          color: c.primarySurface,
+          borderRadius: Radii.cardRadius,
+        ),
+        alignment: Alignment.center,
+        child: Icon(Icons.local_shipping_rounded, size: 72, color: c.primary),
       ),
     );
   }
@@ -141,19 +173,28 @@ class _PhoneStep extends StatelessWidget {
           ).textTheme.bodySmall?.copyWith(color: context.colors.textSecondary),
         ),
         const SizedBox(height: Space.xl),
-        TextField(
-          controller: controller,
-          enabled: !login.busy,
-          keyboardType: TextInputType.phone,
-          textDirection: TextDirection.ltr,
-          autofillHints: const <String>[AutofillHints.telephoneNumber],
-          style: const TextStyle(fontFeatures: tabularFigures),
-          inputFormatters: <TextInputFormatter>[
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9+\s]')),
-            LengthLimitingTextInputFormatter(16),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              child: TextField(
+                controller: controller,
+                enabled: !login.busy,
+                keyboardType: TextInputType.phone,
+                textDirection: TextDirection.ltr,
+                autofillHints: const <String>[AutofillHints.telephoneNumber],
+                style: const TextStyle(fontFeatures: tabularFigures),
+                inputFormatters: <TextInputFormatter>[
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9+\s]')),
+                  LengthLimitingTextInputFormatter(16),
+                ],
+                decoration: const InputDecoration(hintText: '05X XXX XXXX'),
+                onSubmitted: (String _) => onSubmit(),
+              ),
+            ),
+            const SizedBox(width: Space.sm),
+            const _CountryCode(),
           ],
-          decoration: const InputDecoration(hintText: '05X XXX XXXX'),
-          onSubmitted: (String _) => onSubmit(),
         ),
         if (login.error != null) ...<Widget>[
           const SizedBox(height: Space.md),
@@ -164,9 +205,44 @@ class _PhoneStep extends StatelessWidget {
           onPressed: login.busy ? null : onSubmit,
           child: login.busy
               ? const _ButtonSpinner()
-              : const Text('إرسال الرمز'),
+              : const Text('إرسال رمز التحقق'),
         ),
       ],
+    );
+  }
+}
+
+/// The dialling code beside the phone field.
+///
+/// The references draw it as a dropdown. It is not one here, because Jack
+/// operates in one country and every driver in the system has a `+966` number:
+/// a chevron that opens a list with a single row in it would be a control that
+/// lies about what it does. The field itself still accepts a typed `+`, so a
+/// number pasted in full E.164 form is not rejected.
+class _CountryCode extends StatelessWidget {
+  const _CountryCode();
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors c = context.colors;
+
+    return Container(
+      height: ControlHeight.md,
+      padding: const EdgeInsets.symmetric(horizontal: Space.md),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: c.surfaceMuted,
+        borderRadius: Radii.fieldRadius,
+        border: Border.all(color: c.border),
+      ),
+      child: Text(
+        '+966',
+        textDirection: TextDirection.ltr,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: c.textSecondary,
+          fontFeatures: tabularFigures,
+        ),
+      ),
     );
   }
 }
@@ -196,7 +272,7 @@ class _CodeStep extends StatelessWidget {
           children: <Widget>[
             Expanded(
               child: Text(
-                'أُرسل إلى ${formatSaudiPhone(login.phone ?? '')}',
+                'أُرسل إلى ${formatSaudiPhoneLtr(login.phone ?? '')}',
                 style: Theme.of(
                   context,
                 ).textTheme.bodySmall?.copyWith(color: c.textSecondary),
