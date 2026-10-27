@@ -15,19 +15,44 @@ const Duration riyadhOffset = Duration(hours: 3);
 
 DateTime toRiyadh(DateTime instant) => instant.toUtc().add(riyadhOffset);
 
-/// "١٤ مارس، ٣:٤٥ م"
+/// Latin digits, which is the numbering system the rest of the app already uses.
+///
+/// `flutter_localizations` ships its own Arabic `DateSymbols` carrying
+/// `ZERODIGIT: '٠'`, so a formatted date comes back in Arabic-Indic digits.
+/// `intl`'s Arabic *number* symbols carry `ZERO_DIGIT: '0'` - CLDR's default
+/// numbering system for `ar` is `latn` - so money, counts and countdowns come
+/// back in Latin ones. Left alone the two meet on the same screen, and the shift
+/// panel reads "منذ ٣:٣٦ م" directly above "أرباح اليوم 123.45".
+///
+/// Latin is the side that gives way, because it is the side the amounts are on,
+/// and an amount a driver reconciles cash against is the worse of the two to
+/// re-render. Done here rather than at each call site: this library is the only
+/// place in the app that formats a date.
+String _latinDigits(String formatted) {
+  const int arabicZero = 0x0660;
+  const int latinZero = 0x30;
+  return String.fromCharCodes(
+    formatted.codeUnits.map(
+      (int unit) => unit >= arabicZero && unit <= arabicZero + 9
+          ? unit - arabicZero + latinZero
+          : unit,
+    ),
+  );
+}
+
+/// "14 مارس، 3:45 م"
 String formatDateTime(DateTime instant) =>
-    DateFormat('d MMMM، h:mm a', 'ar').format(toRiyadh(instant));
+    _latinDigits(DateFormat('d MMMM، h:mm a', 'ar').format(toRiyadh(instant)));
 
-/// "١٤ مارس ٢٠٢٦"
+/// "14 مارس 2026"
 String formatDate(DateTime instant) =>
-    DateFormat('d MMMM y', 'ar').format(toRiyadh(instant));
+    _latinDigits(DateFormat('d MMMM y', 'ar').format(toRiyadh(instant)));
 
-/// "٣:٤٥ م"
+/// "3:45 م"
 String formatTime(DateTime instant) =>
-    DateFormat('h:mm a', 'ar').format(toRiyadh(instant));
+    _latinDigits(DateFormat('h:mm a', 'ar').format(toRiyadh(instant)));
 
-/// A countdown for the OTP resend button: "٠٠:٤٥".
+/// A countdown for the OTP resend button: "00:45".
 String formatCountdown(Duration remaining) {
   final int seconds = remaining.isNegative ? 0 : remaining.inSeconds;
   final String minutes = '${seconds ~/ 60}'.padLeft(2, '0');
@@ -35,7 +60,7 @@ String formatCountdown(Duration remaining) {
   return '$minutes:$rest';
 }
 
-/// "منذ ٥ دقائق" - relative, because the useful fact on a delivery screen is how
+/// "قبل 5 دقائق" - relative, because the useful fact on a delivery screen is how
 /// long the order has been waiting, not the wall-clock time it was assigned.
 String formatRelative(DateTime instant) {
   final Duration ago = DateTime.now().toUtc().difference(instant.toUtc());
@@ -46,13 +71,13 @@ String formatRelative(DateTime instant) {
     _ when ago.inMinutes < 60 => _arabicPlural(ago.inMinutes, _minutes),
     _ when ago.inHours < 24 => _arabicPlural(ago.inHours, _hours),
     _ when ago.inDays < 7 => _arabicPlural(ago.inDays, _days),
-    // Past a week, "قبل ٩ أيام" is harder to place than the date itself.
+    // Past a week, "قبل 9 أيام" is harder to place than the date itself.
     _ => '',
   };
   return amount.isEmpty ? formatDate(instant) : 'قبل $amount';
 }
 
-/// How long a shift has been running: "٤ ساعات و ١٢ دقيقة".
+/// How long a shift has been running: "4 ساعات و 12 دقيقة".
 String formatElapsed(DateTime since) {
   final Duration elapsed = DateTime.now().toUtc().difference(since.toUtc());
   if (elapsed.isNegative || elapsed.inMinutes < 1) return 'الآن';
@@ -64,7 +89,7 @@ String formatElapsed(DateTime since) {
   return '${_arabicPlural(hours, _hours)} و ${_arabicPlural(minutes, _minutes)}';
 }
 
-/// A journey still to run: "١٠ دقائق", or "أقل من دقيقة".
+/// A journey still to run: "10 دقائق", or "أقل من دقيقة".
 ///
 /// Takes seconds rather than a [Duration] because that is what a route carries
 /// and what `remainingSeconds` returns, and converting on the way in would be one
@@ -72,7 +97,7 @@ String formatElapsed(DateTime since) {
 /// arrival clock shown beside it.
 ///
 /// Rounds to the nearest minute and never shows seconds. The figure underneath is
-/// a traffic estimate with an error bar of minutes; printing "٩:٤٧" would claim a
+/// a traffic estimate with an error bar of minutes; printing "9:47" would claim a
 /// precision the provider never offered.
 String formatRemaining(int seconds) {
   if (seconds < 60) return 'أقل من دقيقة';
@@ -101,6 +126,8 @@ String _arabicPlural(int count, List<String> forms) {
   return '${_digits(count)} ${forms[3]}';
 }
 
-final NumberFormat _arabicDigits = NumberFormat.decimalPattern('ar');
+// Latin digits, matching [_latinDigits] above: CLDR's default numbering system
+// for `ar` is `latn`, so this already groups "1,200" rather than "١٬٢٠٠".
+final NumberFormat _decimal = NumberFormat.decimalPattern('ar');
 
-String _digits(int value) => _arabicDigits.format(value);
+String _digits(int value) => _decimal.format(value);
