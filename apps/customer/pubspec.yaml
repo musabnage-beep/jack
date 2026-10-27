@@ -34,7 +34,14 @@ dependencies:
 
   # Where the customer physically is, to pick the nearest branch and to
   # pre-fill a new address.
-  geolocator: ^13.0.2
+  #
+  # Held at the same major as the driver app deliberately. Both apps ask the
+  # same platform for the same permission, and a permission dialog that behaves
+  # differently in the two halves of one product is a support call nobody can
+  # reproduce. Nothing here needs the background tracking the driver app pins
+  # this version for - a customer's position is read once, on demand - but the
+  # version is shared so the behaviour is.
+  geolocator: ^14.0.2
 
   # 3-D Secure hands the customer to the bank in a real browser, and the
   # support number has to be diallable.
