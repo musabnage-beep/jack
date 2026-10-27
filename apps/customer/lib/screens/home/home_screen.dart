@@ -4,15 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/money.dart';
 import '../../data/catalog_repository.dart';
 import '../../models/branch.dart';
+import '../../models/cart.dart';
 import '../../models/catalog.dart';
 import '../../models/enums.dart';
 import '../../state/branch_controller.dart';
+import '../../state/cart_controller.dart';
 import '../../state/catalog_controller.dart';
 import '../../state/session_controller.dart';
 import '../../theme/colors.dart';
 import '../../theme/tokens.dart';
+import '../../ui/brand_chrome.dart';
+import '../../ui/product_card.dart';
 import '../../ui/product_image.dart';
 import '../../ui/state_views.dart';
 import '../../ui/status_badge.dart';
@@ -73,16 +78,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final Branch? branch = branches.selected;
 
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: kScreenPadding,
+      appBar: BrandAppBar(
         title: _BranchTitle(branch: branch),
-        actions: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.search_rounded),
-            tooltip: 'بحث',
-            onPressed: () => context.push('/search'),
-          ),
-        ],
+        bottom: const _SearchField(),
       ),
       body: SafeArea(
         child: branch == null
@@ -132,33 +130,22 @@ class _BranchTitle extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(Icons.storefront_rounded, size: 20, color: colors.primary),
-            const SizedBox(width: Space.sm),
+            // On the purple header every part of this control is white: a
+            // primary-coloured pin would be purple on purple.
+            Icon(Icons.location_on_rounded, size: 20, color: colors.onPrimary),
+            const SizedBox(width: Space.xs),
             Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    'التسوق من',
-                    style: text.labelSmall?.copyWith(
-                      color: colors.textTertiary,
-                    ),
-                  ),
-                  Text(
-                    current?.name.ar ?? 'اختر الفرع',
-                    style: text.titleSmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+              child: Text(
+                current?.name.ar ?? 'اختر الفرع',
+                style: text.titleSmall?.copyWith(color: colors.onPrimary),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-            const SizedBox(width: Space.xs),
             Icon(
               Icons.expand_more_rounded,
               size: 20,
-              color: colors.textSecondary,
+              color: colors.onPrimary.withValues(alpha: 0.85),
             ),
             if (current?.isOpenNow == false) ...<Widget>[
               const SizedBox(width: Space.sm),
@@ -175,9 +162,140 @@ class _BranchTitle extends StatelessWidget {
   }
 }
 
-/// The category strip above the grid.
+/// Everything above the "all products" grid: search, categories, offers.
 class _HomeHeader extends StatelessWidget {
   const _HomeHeader();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _CategoryStrip(),
+        _OffersSection(),
+        Padding(
+          padding: EdgeInsets.fromLTRB(kScreenPadding, Space.xl, 0, 0),
+          child: Text('كل المنتجات'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The search box, sitting on the purple header.
+///
+/// Not a real [TextField]. Typing happens on the search screen, which owns the
+/// query, the debounce and the results; a second field here would be a second
+/// piece of state saying what the customer is looking for. This is a button
+/// wearing a field's clothes, and it says so to a screen reader.
+///
+/// White-filled and borderless rather than the app's usual muted grey with a
+/// hairline: against the brand purple the fill alone separates the field from
+/// the header, and an outline on top of that contrast is noise.
+///
+/// The reference design puts a barcode-scan button at the far end of it. There
+/// is none here, because nothing in this app can scan one - no camera
+/// permission is declared, no scanner package is a dependency, and no endpoint
+/// looks a product up by barcode. A button that opens nothing is worse than an
+/// absent one.
+class _SearchField extends StatelessWidget implements PreferredSizeWidget {
+  const _SearchField();
+
+  @override
+  Size get preferredSize =>
+      const Size.fromHeight(ControlHeight.md + Space.md + Space.xs);
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        kScreenPadding,
+        0,
+        kScreenPadding,
+        Space.md + Space.xs,
+      ),
+      child: Semantics(
+        button: true,
+        label: 'ابحث عن منتجات',
+        excludeSemantics: true,
+        child: Material(
+          color: colors.surface,
+          borderRadius: Radii.fieldRadius,
+          child: InkWell(
+            onTap: () => context.push('/search'),
+            borderRadius: Radii.fieldRadius,
+            child: Container(
+              height: ControlHeight.md,
+              padding: const EdgeInsets.symmetric(horizontal: Space.md),
+              alignment: AlignmentDirectional.centerStart,
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.search_rounded,
+                    size: 20,
+                    color: colors.textTertiary,
+                  ),
+                  const SizedBox(width: Space.sm),
+                  Text(
+                    'ابحث عن منتجات...',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: colors.textTertiary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A section title with an optional "see all" beside it.
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({
+    required this.title,
+    this.onSeeAll,
+    this.onDark = false,
+  });
+
+  final String title;
+  final VoidCallback? onSeeAll;
+  final bool onDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              color: onDark ? colors.onPrimary : colors.textPrimary,
+            ),
+          ),
+        ),
+        if (onSeeAll != null)
+          TextButton(
+            onPressed: onSeeAll,
+            style: onDark
+                ? TextButton.styleFrom(foregroundColor: colors.onPrimary)
+                : null,
+            child: const Text('عرض الكل'),
+          ),
+      ],
+    );
+  }
+}
+
+/// "الأقسام": the category row above the grid.
+class _CategoryStrip extends StatelessWidget {
+  const _CategoryStrip();
 
   @override
   Widget build(BuildContext context) {
@@ -196,23 +314,13 @@ class _HomeHeader extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(
             kScreenPadding,
-            Space.md,
-            kScreenPadding,
+            Space.lg,
+            Space.sm,
             Space.sm,
           ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  'تسوّق حسب التصنيف',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              ),
-              TextButton(
-                onPressed: () => context.go('/categories'),
-                child: const Text('الكل'),
-              ),
-            ],
+          child: _SectionHeader(
+            title: 'الأقسام',
+            onSeeAll: () => context.go('/categories'),
           ),
         ),
         SizedBox(
@@ -225,10 +333,6 @@ class _HomeHeader extends StatelessWidget {
             itemBuilder: (BuildContext context, int index) =>
                 _CategoryTile(category: categories[index], locale: locale),
           ),
-        ),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(kScreenPadding, Space.xl, 0, 0),
-          child: Text('كل المنتجات'),
         ),
       ],
     );
@@ -272,6 +376,115 @@ class _CategoryTile extends StatelessWidget {
               textAlign: TextAlign.center,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "عروض مميزة": the purple block at the top of the shop front.
+///
+/// The reference design puts two things here - a purple promo banner reading
+/// "خصم 30% على جميع المنتجات", and a row of discounted products under it. They
+/// are one component here, for one reason: *nothing in this product can promise
+/// a store-wide discount.* There is no promotions endpoint, no campaign entity
+/// and no settings key for one, so a banner printing a flat 30% would be an
+/// advertisement the shop never agreed to honour, and the customer would find
+/// that out at the totals line.
+///
+/// So the headline is derived instead. The percentage is the deepest discount
+/// actually on the shelf right now, the wording says "منتجات مختارة" rather than
+/// "جميع المنتجات", and the products backing the claim are inside the same card
+/// - tappable, priced, and struck through by the server's own `compareAtPrice`.
+/// When nothing is discounted the section is absent rather than empty: a purple
+/// card reading "خصم حتى 0%" is worse than no card at all.
+class _OffersSection extends StatelessWidget {
+  const _OffersSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+    final ProductListController controller = context
+        .watch<ProductListController>();
+    final CartController cart = context.watch<CartController>();
+    final AppLocale locale = context.select<SessionController, AppLocale>(
+      (SessionController session) => session.locale,
+    );
+
+    final List<Product> loaded =
+        controller.products.valueOrNull ?? const <Product>[];
+    final List<Product> offers =
+        <Product>[
+          for (final Product product in loaded)
+            if (product.isDiscounted && product.isPurchasable) product,
+        ]..sort(
+          (Product a, Product b) =>
+              b.discountBasisPoints.compareTo(a.discountBasisPoints),
+        );
+
+    if (offers.isEmpty) return const SizedBox.shrink();
+
+    final Cart? basket = cart.value;
+    final int best = offers.first.discountBasisPoints;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        kScreenPadding,
+        Space.xl,
+        kScreenPadding,
+        0,
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: Radii.cardRadius,
+          gradient: LinearGradient(
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
+            colors: <Color>[colors.primary, colors.secondary],
+          ),
+        ),
+        padding: const EdgeInsets.only(bottom: Space.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, 0),
+              child: _SectionHeader(title: 'عروض مميزة', onDark: true),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+              child: Text(
+                'خصم حتى ${formatBasisPoints(best)} على منتجات مختارة',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: colors.onPrimary.withValues(alpha: 0.9),
+                ),
+              ),
+            ),
+            const SizedBox(height: Space.md),
+            SizedBox(
+              height: 268,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+                itemCount: offers.length,
+                separatorBuilder: (_, _) => const SizedBox(width: Space.md),
+                itemBuilder: (BuildContext context, int index) {
+                  final Product product = offers[index];
+                  return SizedBox(
+                    width: 176,
+                    child: ProductCard(
+                      product: product,
+                      locale: locale,
+                      quantityInCart: basket?.quantityOf(product.id) ?? 0,
+                      busy: cart.isPending(product.id),
+                      onTap: () => context.push('/product/${product.id}'),
+                      onAdd: () => unawaited(cart.add(product.id)),
+                    ),
+                  );
+                },
+              ),
             ),
           ],
         ),

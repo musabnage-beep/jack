@@ -9,7 +9,7 @@ import '../models/tracking.dart';
 
 /// How often the screen is redrawn while nothing new has arrived.
 ///
-/// "آخر تحديث منذ دقيقتين" has to become "منذ ٣ دقائق" on its own, and a fix has
+/// "آخر تحديث منذ دقيقتين" has to become "منذ 3 دقائق" on its own, and a fix has
 /// to cross into stale on its own, because the moment that matters most - the
 /// driver's phone going quiet - is by definition the moment no event arrives to
 /// trigger a rebuild. Ten seconds is finer than the minute the text is rounded
@@ -296,7 +296,7 @@ class TrackingController extends ChangeNotifier {
 
   /// Runs both timers exactly while there is a map on screen for them to serve.
   ///
-  /// The fast one only redraws: it is what turns "منذ دقيقتين" into "منذ ٣ دقائق"
+  /// The fast one only redraws: it is what turns "منذ دقيقتين" into "منذ 3 دقائق"
   /// and what lets a fix cross into stale, both of which have to happen while
   /// nothing is arriving. The slow one re-reads the snapshot, which is the only
   /// way a new route and a new arrival time ever get here.

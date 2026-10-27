@@ -102,7 +102,7 @@ class _OrderPlacedScreenState extends State<OrderPlacedScreen> {
                       ),
                       const SizedBox(height: Space.sm),
                       AppButton(
-                        label: 'متابعة التسوق',
+                        label: 'العودة للرئيسية',
                         variant: AppButtonVariant.text,
                         onPressed: () async => context.go('/'),
                       ),
@@ -135,22 +135,43 @@ class _Receipt extends StatelessWidget {
             width: 88,
             height: 88,
             decoration: BoxDecoration(
-              color: colors.successSurface,
+              // Brand purple rather than the usual success green, as the
+              // reference design draws it. Nothing is lost by the swap: the
+              // headline under it carries the meaning, and the one state this
+              // screen has that is *not* a success - an unpaid order - is
+              // already called out by name in the notice below rather than by
+              // the colour of a tick.
+              color: colors.primary,
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.check_rounded, size: 44, color: colors.success),
+            child: Icon(Icons.check_rounded, size: 44, color: colors.onPrimary),
           ),
         ),
         const SizedBox(height: Space.xl),
         Text(
-          'تم استلام طلبك',
+          // "Confirmed" is a claim about the shop having accepted the order,
+          // which is not yet true while a card payment is outstanding. Saying
+          // so over a warning that the payment is still pending would be the
+          // screen arguing with itself.
+          order.awaitsPayment ? 'تم استلام طلبك' : 'تم تأكيد طلبك بنجاح',
           style: text.headlineSmall,
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: Space.sm),
         Text(
-          'رقم الطلب #${order.orderNumber}',
+          'سيتم تجهيز طلبك والتواصل معك قريباً',
           style: text.bodyMedium?.copyWith(color: colors.textSecondary),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: Space.xl),
+        Text(
+          'رقم الطلب',
+          style: text.labelSmall?.copyWith(color: colors.textTertiary),
+          textAlign: TextAlign.center,
+        ),
+        Text(
+          '#${order.orderNumber}',
+          style: text.titleLarge?.copyWith(color: colors.primary),
           textAlign: TextAlign.center,
         ),
 
