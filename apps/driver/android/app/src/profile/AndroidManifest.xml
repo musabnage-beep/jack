@@ -4,4 +4,15 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- A development API runs on a laptop over plain HTTP, and `targetSdk` 36
+         means Android blocks cleartext outright unless an app opts in. Without
+         this, every request from a profile build fails before it reaches the
+         network, which looks exactly like an API that is down.
+
+         Scoped to this variant deliberately. `src/main` says nothing about
+         cleartext, so a release build keeps the platform default and refuses
+         plain HTTP - the correct production policy, and the reason this line
+         must never be moved into the main manifest. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>
