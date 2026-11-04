@@ -31,24 +31,50 @@ class ProductImage extends StatelessWidget {
 
     final Widget content = (source == null || source.isEmpty)
         ? _Placeholder(size: size)
-        : Image.network(
-            source,
-            fit: fit,
-            width: size,
-            height: size,
-            errorBuilder: (_, _, _) => _Placeholder(size: size),
-            loadingBuilder:
-                (
-                  BuildContext context,
-                  Widget child,
-                  ImageChunkEvent? progress,
-                ) => progress == null ? child : _Skeleton(size: size),
+        : LayoutBuilder(
+            // The width is read from layout rather than from [size] because the
+            // grid does not pass one: the card constrains this through an
+            // `AspectRatio` and a `StackFit.expand`, so the only thing that
+            // knows how big the tile is, is the tile.
+            builder: (BuildContext context, BoxConstraints constraints) =>
+                Image.network(
+                  source,
+                  fit: fit,
+                  width: size,
+                  height: size,
+                  // Decode at the size it is drawn at, not the size it was
+                  // uploaded at. A 1200px photo in a 170px tile otherwise
+                  // decodes to ~5.8MB of bitmap, and twenty of those evict each
+                  // other out of Flutter's image cache - so scrolling back up a
+                  // grid re-downloads and re-decodes photos that were on screen
+                  // a second ago. That re-decode happens on the raster path and
+                  // is what drops the frames.
+                  cacheWidth: _decodeWidth(context, constraints),
+                  errorBuilder: (_, _, _) => _Placeholder(size: size),
+                  loadingBuilder:
+                      (
+                        BuildContext context,
+                        Widget child,
+                        ImageChunkEvent? progress,
+                      ) => progress == null ? child : _Skeleton(size: size),
+                ),
           );
 
     return ClipRRect(
       borderRadius: radius,
       child: SizedBox(width: size, height: size, child: content),
     );
+  }
+
+  /// The decode width in device pixels, or null to decode at full size.
+  ///
+  /// Null is the honest answer for an unbounded constraint - a width this code
+  /// cannot know is better decoded too large than decoded to a guess and drawn
+  /// blurry.
+  int? _decodeWidth(BuildContext context, BoxConstraints constraints) {
+    final double width = size ?? constraints.maxWidth;
+    if (!width.isFinite || width <= 0) return null;
+    return (width * MediaQuery.devicePixelRatioOf(context)).round();
   }
 }
 
