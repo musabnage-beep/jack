@@ -33,6 +33,20 @@ export const ERROR_CODES = {
   SELF_ADMINISTRATION_REFUSED: 'SELF_ADMINISTRATION_REFUSED',
   /** A customer has no role, no branch and no password for an admin to change. */
   CUSTOMER_NOT_ADMINISTRABLE: 'CUSTOMER_NOT_ADMINISTRABLE',
+  /**
+   * Self-deletion is refused while an order is still open.
+   *
+   * A driver may be at the door with the bag, or money may have been taken for
+   * goods not yet handed over. Releasing the phone number mid-delivery leaves an
+   * order nobody can be contacted about.
+   */
+  ACCOUNT_HAS_OPEN_ORDERS: 'ACCOUNT_HAS_OPEN_ORDERS',
+  /**
+   * Only a customer may delete their own account. A driver's or an employee's
+   * account is the branch's record of an employment, and ending that is the
+   * dashboard's job, not the app's.
+   */
+  SELF_DELETION_NOT_AVAILABLE: 'SELF_DELETION_NOT_AVAILABLE',
 
   // catalog & inventory
   PRODUCT_UNAVAILABLE: 'PRODUCT_UNAVAILABLE',

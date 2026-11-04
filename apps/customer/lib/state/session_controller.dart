@@ -110,6 +110,17 @@ class SessionController extends ChangeNotifier {
     _set(SessionStatus.anonymous, null);
   }
 
+  /// Closes the account, which also ends the session.
+  ///
+  /// The exception is allowed through so the screen can show why a refusal
+  /// happened, and the state only moves to anonymous on success - a customer
+  /// told "finish your open order first" must still be signed in to go and do
+  /// that.
+  Future<void> deleteAccount() async {
+    await _auth.deleteAccount();
+    _set(SessionStatus.anonymous, null);
+  }
+
   /// The session ended without the customer asking - a revoked refresh token, a
   /// suspension. The tokens are already gone by the time this runs; this only
   /// moves the app's own state so the router can react.

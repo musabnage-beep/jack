@@ -268,6 +268,102 @@ export class AuthService {
     });
   }
 
+  /* ---------------------------- self-deletion ----------------------------- */
+
+  /**
+   * A customer closing their own account.
+   *
+   * App Store Guideline 5.1.1(v) requires this to exist inside any app that can
+   * create an account, and PDPL gives the reader a right to erasure. The two
+   * want slightly different things, and what is implemented here is the overlap:
+   * everything that identifies the person is released, and the record of what
+   * they bought is not.
+   *
+   * It is a soft delete for the same reason the dashboard's is - orders,
+   * addresses and coupon redemptions all point at this row, and the person who
+   * placed an order last month still placed it. Tax and accounting rules in
+   * Saudi Arabia require those records to survive, and the published privacy
+   * policy says so rather than promising an erasure that cannot be delivered.
+   *
+   * What does go, immediately:
+   *
+   * - the phone and the email, which are the login identities. Both are unique
+   *   platform-wide, so a deleted row must not hold a number hostage: the same
+   *   person signing up again tomorrow gets a fresh account on the same phone.
+   * - the name on the account. The `recipientName` stored on each past order's
+   *   address stays, because that is a record of who actually took delivery.
+   * - every session, so the app on every handset is signed out at once.
+   * - every push token, so nothing can be addressed to the device afterwards.
+   * - every saved address.
+   */
+  async deleteOwnAccount(userId: string): Promise<void> {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, deletedAt: null },
+      select: { id: true, role: true, email: true },
+    });
+
+    if (user === null) throw AppException.notFound('User');
+
+    // A driver's or an employee's account is the branch's record of an
+    // employment. Ending it is a dashboard action with somebody accountable for
+    // it, and a driver who deleted their own login mid-shift would strand the
+    // orders assigned to them.
+    if (user.role !== 'customer') {
+      throw AppException.forbidden(
+        'Only a customer account can be deleted from the app.',
+        ERROR_CODES.SELF_DELETION_NOT_AVAILABLE,
+      );
+    }
+
+    // Anything not delivered or cancelled is still somebody's problem: a driver
+    // may be holding the bag, or money may have been taken for goods that have
+    // not been handed over. `delivery_failed` counts as open on purpose - it is
+    // a refund or a redelivery waiting to happen, and the number to call about
+    // it is the one this would release.
+    const open = await this.prisma.order.count({
+      where: { customerId: userId, status: { notIn: ['delivered', 'cancelled'] } },
+    });
+
+    if (open > 0) {
+      throw AppException.conflict(
+        ERROR_CODES.ACCOUNT_HAS_OPEN_ORDERS,
+        'Finish or cancel your open orders before deleting your account.',
+      );
+    }
+
+    const now = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          deletedAt: now,
+          status: 'deleted',
+          // Released, not blanked. The column is unique and nullable, so the
+          // placeholder only exists to keep a row that had an email
+          // distinguishable from one that never did; `.invalid` is reserved by
+          // RFC 2606 and can never be a real address.
+          email:
+            user.email === null ? null : `deleted+${userId}@${now.getTime().toString()}.invalid`,
+          phone: null,
+          fullName: 'حساب محذوف',
+        },
+      });
+      await tx.session.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: now, revokedReason: 'account_deleted' },
+      });
+      // Hard deleted: a push token is a routing address for a handset, not a
+      // record of anything that happened, and one left behind would keep an
+      // order notification deliverable to a phone whose owner just left.
+      await tx.deviceToken.deleteMany({ where: { userId } });
+      await tx.address.updateMany({
+        where: { userId, deletedAt: null },
+        data: { deletedAt: now },
+      });
+    });
+  }
+
   /* -------------------------------- helpers ------------------------------- */
 
   private async buildSession(user: User, context: SessionContext): Promise<AuthSession> {

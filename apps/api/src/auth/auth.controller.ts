@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+  Res,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
   ERROR_CODES,
@@ -182,6 +192,32 @@ export class AuthController {
       body.currentPassword,
       body.newPassword,
     );
+  }
+
+  /**
+   * A customer closing their own account.
+   *
+   * Lives on `auth` rather than `users` because the only thing it needs is the
+   * caller's own identity, and `DELETE /users/:id` next door is a dashboard
+   * action that takes an actor and a target. There is no body and no confirming
+   * token: the confirmation belongs in the app, where the person can read what
+   * they are about to lose, and a typed password would not help an account whose
+   * only credential is an OTP sent to a phone already in the caller's hand.
+   */
+  @ApiBearerAuth()
+  @Delete('me')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteAccount(
+    @CurrentUser() current: RequestUser,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
+    await this.auth.deleteOwnAccount(current.id);
+
+    // The service revokes the sessions server-side; this drops the browser's
+    // copy too, so a dashboard is not left holding a token it would present
+    // once more and be refused.
+    response.clearCookie(REFRESH_COOKIE, cookieOptions(request));
   }
 
   /* -------------------------------- helpers ------------------------------- */

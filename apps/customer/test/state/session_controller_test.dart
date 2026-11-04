@@ -338,6 +338,63 @@ void main() {
     });
   });
 
+  group('deleting the account', () {
+    test('closes it server-side and leaves nothing on the device', () async {
+      await build(storedSession: storedSessionJson());
+      api.reply(customerJson());
+      await session.bootstrap();
+
+      api.reply(null, status: 204);
+      await session.deleteAccount();
+
+      expect(api.requests.last.method, 'DELETE');
+      expect(api.requests.last.path, endsWith('/auth/me'));
+      expect(session.status, SessionStatus.anonymous);
+      expect(session.customer, isNull);
+      expect(api.client.isAuthenticated, isFalse);
+    });
+
+    test('a refusal leaves the customer signed in, unlike signing out', () async {
+      // The open order the server is objecting to is one the customer has to go
+      // and deal with, and they cannot do that from the login screen. This is
+      // the deliberate difference from `signOut`, which clears regardless.
+      await build(storedSession: storedSessionJson());
+      api.reply(customerJson());
+      await session.bootstrap();
+
+      api.replyError(
+        409,
+        ErrorCodes.accountHasOpenOrders,
+        'Finish or cancel your open orders before deleting your account.',
+      );
+
+      await expectLater(
+        session.deleteAccount(),
+        throwsA(
+          isA<ApiException>().having(
+            (ApiException e) => e.code,
+            'code',
+            ErrorCodes.accountHasOpenOrders,
+          ),
+        ),
+      );
+      expect(session.status, SessionStatus.authenticated);
+      expect(api.client.isAuthenticated, isTrue, reason: 'tokens kept');
+    });
+
+    test('a network failure is not mistaken for a deletion', () async {
+      await build(storedSession: storedSessionJson());
+      api.reply(customerJson());
+      await session.bootstrap();
+
+      api.replyNetworkFailure();
+
+      await expectLater(session.deleteAccount(), throwsA(isA<ApiException>()));
+      expect(session.status, SessionStatus.authenticated);
+      expect(api.client.isAuthenticated, isTrue);
+    });
+  });
+
   group('locale', () {
     test('defaults to Arabic and persists a change', () async {
       await build();

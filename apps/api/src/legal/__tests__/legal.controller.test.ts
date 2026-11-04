@@ -55,6 +55,14 @@ describe('the policy document', () => {
     expect(hrefs.every((href) => href.startsWith('mailto:'))).toBe(true);
   });
 
+  it('documents the in-app deletion path rather than an email request', () => {
+    // App Store Guideline 5.1.1(v) asks for deletion inside the app, and a
+    // reviewer checks the policy for where it is. Naming the screen is also the
+    // thing that breaks visibly if the button is ever moved or removed.
+    expect(PRIVACY_POLICY_HTML).toContain('حذف الحساب');
+    expect(PRIVACY_POLICY_HTML).toContain('حسابي &rarr; حذف الحساب');
+  });
+
   it('carries a contact address, which is how a right gets exercised', () => {
     // Saudi PDPL gives the reader rights to access, correction and erasure.
     // Listing them without a way to ask is a page that grants nothing.

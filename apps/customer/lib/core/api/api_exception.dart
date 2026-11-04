@@ -26,6 +26,11 @@ abstract final class ErrorCodes {
   static const String validationFailed = 'VALIDATION_FAILED';
   static const String notFound = 'NOT_FOUND';
 
+  /// Self-deletion refused because a delivery is still in flight. Branched on
+  /// rather than shown verbatim: it is the one deletion failure the customer can
+  /// actually fix, and the fix needs naming.
+  static const String accountHasOpenOrders = 'ACCOUNT_HAS_OPEN_ORDERS';
+
   static const String productUnavailable = 'PRODUCT_UNAVAILABLE';
   static const String productNotInBranch = 'PRODUCT_NOT_IN_BRANCH';
   static const String insufficientStock = 'INSUFFICIENT_STOCK';
