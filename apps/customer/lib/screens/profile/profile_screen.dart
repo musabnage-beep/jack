@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/api/api_exception.dart';
 import '../../core/config/env.dart';
 import '../../core/money.dart';
 import '../../models/branch.dart';
@@ -20,8 +21,19 @@ import '../../ui/brand_chrome.dart';
 /// Branch lives here as well as in the home app bar. It is the same selection in
 /// both places - not a copy - because a customer looking for "where do I change
 /// my store?" looks in settings first and in the header second.
-class ProfileScreen extends StatelessWidget {
+class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  /// Deletion is the one action on this screen that cannot be taken twice. The
+  /// request is not idempotent - a replay finds the row already gone and 404s -
+  /// so a second tap while the first is in flight would report a failure for a
+  /// deletion that in fact succeeded.
+  bool _deleting = false;
 
   Future<void> _confirmSignOut(BuildContext context) async {
     final SessionController session = context.read<SessionController>();
@@ -63,6 +75,71 @@ class ProfileScreen extends StatelessWidget {
       );
     }
   }
+
+  /// Closing the account from inside the app.
+  ///
+  /// Required to exist here by App Store Guideline 5.1.1(v) - an app that can
+  /// create an account must be able to close one - and it is the PDPL erasure
+  /// request in the only form a customer will ever actually use.
+  ///
+  /// The dialog names what survives as well as what goes. Promising that
+  /// everything disappears and then keeping the invoices, which Saudi tax rules
+  /// require, would be the kind of claim the published policy has to contradict.
+  Future<void> _confirmDeleteAccount(BuildContext context) async {
+    if (_deleting) return;
+
+    final SessionController session = context.read<SessionController>();
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+
+    final bool? yes = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('حذف الحساب نهائياً؟'),
+        content: const Text(
+          'سيتم تسجيل خروجك من كل الأجهزة، وحذف رقم جوالك وعناوينك المحفوظة. '
+          'تبقى فواتير طلباتك السابقة محفوظة لدينا لأن الأنظمة الضريبية تلزمنا بذلك. '
+          'لا يمكن التراجع عن هذا الإجراء.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('تراجع'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(foregroundColor: context.colors.error),
+            child: const Text('حذف الحساب'),
+          ),
+        ],
+      ),
+    );
+
+    if (!(yes ?? false)) return;
+
+    setState(() => _deleting = true);
+    try {
+      // On success the session goes anonymous and the router takes this screen
+      // away, which is why the `mounted` check below is not optional.
+      await session.deleteAccount();
+    } on ApiException catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(_deleteRefusal(error))));
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  /// Why the deletion was refused, in Arabic.
+  ///
+  /// The server's message is English and written for a developer reading a log,
+  /// so only the network one - which this app composes itself - is shown as-is.
+  /// The open-order case is singled out because it is the only refusal the
+  /// customer can do something about.
+  String _deleteRefusal(ApiException error) => switch (error.code) {
+    ErrorCodes.accountHasOpenOrders =>
+      'لديك طلب لم يكتمل بعد. أكمله أو ألغه ثم حاول مرة أخرى.',
+    ErrorCodes.network => error.message,
+    _ => 'تعذر حذف الحساب. حاول مرة أخرى لاحقاً.',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -117,13 +194,29 @@ class ProfileScreen extends StatelessWidget {
                 ],
                 const SizedBox(height: Space.xl),
                 OutlinedButton.icon(
-                  onPressed: () => unawaited(_confirmSignOut(context)),
+                  onPressed: _deleting
+                      ? null
+                      : () => unawaited(_confirmSignOut(context)),
                   icon: const Icon(Icons.logout_rounded, size: 18),
                   label: const Text('تسجيل الخروج'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: colors.error,
                     minimumSize: const Size.fromHeight(ControlHeight.md),
                   ),
+                ),
+                const SizedBox(height: Space.sm),
+                // A plain text button, under sign-out and without a border, so
+                // it is reachable in two taps as the store guideline requires
+                // but is not the thing a thumb finds by accident.
+                TextButton(
+                  onPressed: _deleting
+                      ? null
+                      : () => unawaited(_confirmDeleteAccount(context)),
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.textSecondary,
+                    minimumSize: const Size.fromHeight(ControlHeight.md),
+                  ),
+                  child: Text(_deleting ? 'جارٍ الحذف…' : 'حذف الحساب'),
                 ),
               ],
             ),

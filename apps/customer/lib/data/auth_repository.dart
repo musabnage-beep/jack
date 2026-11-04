@@ -107,6 +107,19 @@ class AuthRepository {
       await _api.forget();
     }
   }
+
+  /// Closes the account for good, then forgets the session.
+  ///
+  /// Unlike [logout], a failure here is *not* swallowed. Signing out locally
+  /// after a deletion the server refused would tell the customer their account
+  /// is gone when it is not, and the common refusal is one they can act on: an
+  /// order still out for delivery. The local clear only runs once the server has
+  /// said 204, and it runs here rather than being left to the caller because the
+  /// tokens are already revoked by then and every later call would 401.
+  Future<void> deleteAccount() async {
+    await _api.delete('/auth/me');
+    await _api.forget();
+  }
 }
 
 class OtpResult {
