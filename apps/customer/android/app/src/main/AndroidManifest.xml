@@ -1,4 +1,23 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The Flutter template declares INTERNET in the debug and profile
+         manifests only, because that is where the tool needs it for hot reload.
+         A release build merges neither, so without this line the shipped app
+         cannot reach the API at all - and every local run works, because every
+         local run is debug or profile. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- Nearest branch, and pre-filling a new address. Read once, on demand,
+         and only while the app is in the foreground: there is no background
+         location here and no ACCESS_BACKGROUND_LOCATION to go with it.
+
+         geolocator_android declares these in its own library manifest, so they
+         merge in whether or not they are written here. They are written here
+         anyway: a permission the app puts a dialog in front of the customer for
+         should be visible in the app's own manifest, not inherited silently
+         from a dependency that could drop it in a minor version. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+
     <application
         android:label="jack_customer"
         android:name="${applicationName}"

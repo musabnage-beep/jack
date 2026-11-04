@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app/router.dart';
 import '../core/api/api_exception.dart';
@@ -111,6 +114,7 @@ class ProfileScreen extends StatelessWidget {
                             label: 'الدعم والمساعدة',
                             onTap: () => context.go(Routes.support),
                           ),
+                          const _PrivacyRow(),
                         ],
                       ),
                     ),
@@ -282,6 +286,38 @@ class _NotificationsRow extends StatelessWidget {
           color: available ? c.success : c.warning,
         ),
       ),
+    );
+  }
+}
+
+/// The published privacy policy, in the browser.
+///
+/// This app reads the driver's location in the background, which makes it the
+/// one of the two that most owes its user a readable account of what is kept and
+/// for how long. The row is here rather than only in a store listing because the
+/// driver did not install this from a store.
+class _PrivacyRow extends StatelessWidget {
+  const _PrivacyRow();
+
+  Future<void> _open(BuildContext context) async {
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final bool opened = await launchUrl(
+      Uri.parse(Env.privacyPolicyUrl),
+      mode: LaunchMode.externalApplication,
+    ).catchError((Object _) => false);
+    if (!opened) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('تعذر فتح المتصفح على هذا الجهاز.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NavRow(
+      icon: Icons.privacy_tip_outlined,
+      label: 'سياسة الخصوصية',
+      onTap: () => unawaited(_open(context)),
     );
   }
 }

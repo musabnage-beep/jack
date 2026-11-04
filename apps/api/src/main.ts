@@ -42,7 +42,10 @@ async function bootstrap(): Promise<void> {
     }),
   );
 
-  app.setGlobalPrefix('api/v1');
+  // The legal pages are excluded because that URL is typed by people and
+  // printed in an App Store listing, where `/api/v1/legal/privacy` reads like
+  // something that leaked out of a backend. Everything else is versioned.
+  app.setGlobalPrefix('api/v1', { exclude: ['legal/privacy'] });
 
   const origins = config.get('CORS_ORIGINS');
   app.enableCors({

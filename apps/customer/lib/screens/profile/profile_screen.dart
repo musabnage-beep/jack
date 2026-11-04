@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/config/env.dart';
 import '../../core/money.dart';
 import '../../models/branch.dart';
 import '../../models/customer.dart';
@@ -41,6 +43,25 @@ class ProfileScreen extends StatelessWidget {
       ),
     );
     if (yes ?? false) await session.signOut();
+  }
+
+  /// Opens the published policy in the browser.
+  ///
+  /// Both app stores require a reachable policy and a way to reach it from
+  /// inside the app. The real browser rather than a webview, for the same reason
+  /// the payment screen uses one: the customer gets an address bar and can see
+  /// whose document they are reading.
+  Future<void> _openPrivacyPolicy(BuildContext context) async {
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final bool opened = await launchUrl(
+      Uri.parse(Env.privacyPolicyUrl),
+      mode: LaunchMode.externalApplication,
+    ).catchError((Object _) => false);
+    if (!opened) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('تعذر فتح المتصفح على جهازك.')),
+      );
+    }
   }
 
   @override
@@ -83,6 +104,12 @@ class ProfileScreen extends StatelessWidget {
                   title: 'طلباتي',
                   subtitle: 'سجل الطلبات والفواتير',
                   onTap: () => context.go('/orders'),
+                ),
+                _Tile(
+                  icon: Icons.privacy_tip_outlined,
+                  title: 'سياسة الخصوصية',
+                  subtitle: 'ما نجمعه، ولماذا، وكم نحتفظ به',
+                  onTap: () => unawaited(_openPrivacyPolicy(context)),
                 ),
                 if (branch != null) ...<Widget>[
                   const SizedBox(height: Space.xl),
