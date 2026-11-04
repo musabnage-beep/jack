@@ -36,5 +36,29 @@ abstract final class Env {
     defaultValue: 'jackmarket://payment/return',
   );
 
+  /// The published privacy policy, which the API serves at `/legal/privacy`.
+  ///
+  /// Derived from [apiUrl] rather than taking a define of its own, because a
+  /// separate value could drift - and the way it would drift is a staging build
+  /// linking a customer to the live document, or, after a domain change, to
+  /// nothing at all.
+  static String get privacyPolicyUrl => '${_origin()}/legal/privacy';
+
+  /// [apiUrl] without its version prefix.
+  ///
+  /// The prefix is stripped as a suffix rather than reparsed, so a deployment
+  /// served under a path - `https://host/jack/api/v1` - keeps that path;
+  /// `Uri.origin` would discard it and 404. The fallback covers an `API_URL`
+  /// that ignores the shape documented above: it is a build-time string from
+  /// outside this code, and a malformed one should cost a wrong link rather
+  /// than an exception on a screen that has nothing to do with it.
+  static String _origin() {
+    const String prefix = '/api/v1';
+    if (apiUrl.endsWith(prefix)) {
+      return apiUrl.substring(0, apiUrl.length - prefix.length);
+    }
+    return Uri.parse(apiUrl).origin;
+  }
+
   static bool get isConfigured => apiUrl.isNotEmpty;
 }

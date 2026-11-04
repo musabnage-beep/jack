@@ -17,6 +17,7 @@ import { FinanceModule } from './finance/finance.module';
 import { HealthModule } from './health/health.module';
 import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { LegalModule } from './legal/legal.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OrdersModule } from './orders/orders.module';
 import { PaymentsModule } from './payments/payments.module';
@@ -64,6 +65,9 @@ import { UsersModule } from './users/users.module';
     DriverModule,
     PaymentsModule,
     HealthModule,
+    // Public HTML, mounted outside the /api/v1 prefix. Listed last because
+    // nothing else depends on it and it depends on nothing.
+    LegalModule,
   ],
   // Guard order matters: throttle before doing database work, authenticate
   // before checking roles. Routes are locked by default; @Public opts out.
