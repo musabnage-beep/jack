@@ -46,6 +46,30 @@ val mapsApiKey: String = Properties().run {
     getProperty("maps.apiKey", "")
 }
 
+// The upload keystore, read from `android/key.properties` and never committed.
+//
+// Follows the layout in Flutter's own signing guide - storeFile, storePassword,
+// keyAlias, keyPassword - so the published instructions apply here unedited.
+//
+// Absent is a supported state, and the fallback below is why: without this file the
+// release build is signed with the debug key, which keeps `flutter run --release`
+// and a field-test APK working on a checkout that has no keystore. What it cannot
+// do is reach a store - Play rejects a debug-signed upload - and that failure
+// arrives at the end of an upload rather than at the start of a build, so the
+// fallback warns rather than being quiet about it.
+//
+// This app needs a keystore of its own, not the customer app's. They are separate
+// listings with separate application ids, one certificate per app is what Play
+// expects, and sharing one would mean a single leak compromises both.
+//
+// Losing this keystore is unrecoverable once the app is published: Play identifies
+// an app by its signing certificate and no appeal re-issues one. Back it up
+// somewhere that is not this machine.
+val keystoreProperties: Properties? =
+    file("../key.properties").takeIf { it.exists() }?.let { keystore ->
+        Properties().apply { keystore.inputStream().use { load(it) } }
+    }
+
 android {
     namespace = "com.jackmarket.jack_driver"
     compileSdk = flutter.compileSdkVersion
@@ -73,11 +97,33 @@ android {
         manifestPlaceholders["mapsApiKey"] = mapsApiKey
     }
 
+    signingConfigs {
+        // Declared only when there is a keystore to point it at. A config whose
+        // storeFile is null fails the build at configuration time, which would take
+        // `flutter test` and every debug build down with it.
+        keystoreProperties?.let { props ->
+            create("release") {
+                storeFile = file(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug").also {
+                    // `println`, not `logger.warn`: Gradle emits println at QUIET
+                    // level, and `flutter build` swallows anything quieter. A
+                    // warning nobody sees is the silence this exists to break.
+                    println(
+                        "jack: android/key.properties is missing, so this release is " +
+                            "signed with the debug key. It will run on a handset and " +
+                            "Google Play will reject it. See docs/DEPLOY-ANDROID.md."
+                    )
+                }
         }
     }
 }
