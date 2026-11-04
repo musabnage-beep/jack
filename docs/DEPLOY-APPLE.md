@@ -173,30 +173,42 @@ Keys → + → Apple Push Notifications service (APNs) → Continue
 - نصوص صلاحيات الموقع مضافة في `Info.plist`
 - `geolocator 14.0.2` موحّد في التطبيقين
 
-### 5.2 عطل يجب إصلاحه قبل رفع تطبيق السائق
+### 5.2 تتبّع الموقع في الخلفية — أُصلح، ويحتاج تحققًا على جهاز
 
-**تتبّع الموقع في الخلفية على iOS لا يعمل**، حتى مع مفاتيح `Info.plist` كاملة.
+كان `watch()` في `lib/core/tracking/location_source.dart` يمرّر `AndroidSettings`
+على المنصتين، و `PositionStreamHandler.m` في `geolocator_apple` يقرأ
+`arguments[@"allowBackgroundLocationUpdates"]` — مفتاح لا يُصدره `AndroidSettings`
+إطلاقًا، فالقيمة `nil`، و `[nil boolValue]` تساوي `NO`، فيوقف iOS التحديثات لحظة
+دخول التطبيق للخلفية. أُصلح في PR #5 بالتفرّع على `Platform.isIOS` وتمرير
+`AppleSettings`، مع قراءة `whileInUse` كإذن خلفية على iOS — لأن geolocator لا
+يطلب `always` أبدًا متى وُجد `NSLocationWhenInUseUsageDescription`، و When In Use
+مع `UIBackgroundModes: location` كافية فعلًا.
 
-`lib/core/location/location_source.dart` يمرّر `AndroidSettings` في `watch()`
-على المنصتين. و `PositionStreamHandler.m` في `geolocator_apple` يقرأ
-`arguments[@"allowBackgroundLocationUpdates"]` — وهو مفتاح لا يُرسله
-`AndroidSettings` إطلاقًا، فتكون القيمة `nil`، و `[nil boolValue]` تساوي `NO`،
-فيوقف iOS التحديثات لحظة دخول التطبيق للخلفية.
+**لم يُجرَّب على iPhone حقيقي.** هذا أول ما يجب التحقق منه على جهاز البناء، قبل
+TestFlight: اقبل طلبًا، اقفل الشاشة، وتابع خريطة العميل. إن توقفت الحركة فالرفض
+مؤكد تحت Guideline 2.5.4 — التطبيق الذي يطلب إذن موقع في الخلفية يجب أن يستخدمه
+فعليًا.
 
-الإصلاح: التفرّع على `Platform.isIOS` وتمرير
+### 5.3 مفتاح الخرائط على جهاز البناء
 
-```dart
-AppleSettings(
-  allowBackgroundLocationUpdates: true,
-  showBackgroundLocationIndicator: true,
-)
+لكل تطبيق مفتاح Maps SDK خاص، لأن قيد Google Cloud على **bundle id**. على جهاز
+البناء:
+
+```bash
+cp apps/customer/ios/Flutter/Maps.xcconfig.example apps/customer/ios/Flutter/Maps.xcconfig
+cp apps/driver/ios/Flutter/Maps.xcconfig.example   apps/driver/ios/Flutter/Maps.xcconfig
+# ثم املأ MAPS_API_KEY في كل منهما
 ```
 
-**لم يُطبَّق بعد.** رفع التطبيق قبله يعني أن المراجع سيختبر الميزة المركزية
-ويجدها لا تعمل — وهذا رفض مؤكد تحت Guideline 2.5.4، الذي ينص تحديدًا على أن
-التطبيق الذي يطلب إذن موقع في الخلفية يجب أن يستخدمه فعليًا.
+الملفان مُستثنيان من git. `Debug/Release.xcconfig` يضمّانهما بـ `#include?`
+(الصيغة الاختيارية)، فالبناء بلا مفتاح ينجح: `MAPS_API_KEY` يصبح فراغًا،
+و `AppDelegate` يمرّره كما هو إلى `GMSServices.provideAPIKey`، فتخرج خريطة رمادية
+مع سطر في اللوج. تخطّي النداء كليًا هو ما يرمي استثناءً عند أول `GMSMapView`،
+ولذلك يُنادى دائمًا. يجب إنشاء **مفتاح iOS** في Cloud Console مقيَّدًا بـ
+`sa.jackmarket.jackCustomer` و `sa.jackmarket.jackDriver` كلٍّ على حدة — مفاتيح
+أندرويد مقيَّدة بتوقيع SHA-1 ولا تعمل هنا.
 
-### 5.3 البناء والأرشفة
+### 5.4 البناء والأرشفة
 
 ```bash
 cd apps/driver

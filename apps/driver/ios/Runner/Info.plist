@@ -26,6 +26,14 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- Substituted at build time from MAPS_API_KEY in ios/Flutter/Maps.xcconfig,
+	     which is not committed. AppDelegate reads it from here and hands it to
+	     GMSServices; an absent xcconfig leaves this an empty string, which the
+	     SDK answers with an unauthorised grey tile layer rather than a crash -
+	     see AppDelegate.swift. This is a separate key from the customer app's,
+	     because a Cloud console restriction is per bundle id. -->
+	<key>MapsApiKey</key>
+	<string>$(MAPS_API_KEY)</string>
 	<!-- The two permission dialogs this app shows, in the order iOS shows them.
 	     Both strings are displayed verbatim to the driver, so they are written
 	     in the language the app speaks and they say who the position goes to -
