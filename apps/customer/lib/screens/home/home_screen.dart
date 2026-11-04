@@ -413,16 +413,9 @@ class _OffersSection extends StatelessWidget {
       (SessionController session) => session.locale,
     );
 
-    final List<Product> loaded =
-        controller.products.valueOrNull ?? const <Product>[];
-    final List<Product> offers =
-        <Product>[
-          for (final Product product in loaded)
-            if (product.isDiscounted && product.isPurchasable) product,
-        ]..sort(
-          (Product a, Product b) =>
-              b.discountBasisPoints.compareTo(a.discountBasisPoints),
-        );
+    // Cached on the controller against the product list it came from: this
+    // section watches the basket too, so it rebuilds on every "+" tap.
+    final List<Product> offers = controller.offers;
 
     if (offers.isEmpty) return const SizedBox.shrink();
 

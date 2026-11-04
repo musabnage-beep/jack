@@ -26,23 +26,37 @@ String formatMoney(
   String locale = 'ar',
   bool withSymbol = true,
 }) {
-  final NumberFormat format = NumberFormat.decimalPattern(locale)
-    ..minimumFractionDigits = 2
-    ..maximumFractionDigits = 2;
-  final String amount = format.format(halalasToSar(halalas));
+  final String amount = _decimal(
+    locale,
+    min: 2,
+    max: 2,
+  ).format(halalasToSar(halalas));
   return withSymbol ? '$amount ر.س' : amount;
 }
 
 /// A quantity that may legitimately be fractional, because it is a weight.
 ///
 /// Trailing zeros are trimmed: "2 كجم", not "2.000 كجم".
-String formatQuantity(num quantity, {String locale = 'ar'}) {
-  final NumberFormat format = NumberFormat.decimalPattern(locale)
-    ..maximumFractionDigits = 3
-    ..minimumFractionDigits = 0;
-  return format.format(quantity);
-}
+String formatQuantity(num quantity, {String locale = 'ar'}) =>
+    _decimal(locale, min: 0, max: 3).format(quantity);
 
 /// A plain count, for "3 طلبات".
 String formatCount(int value, {String locale = 'ar'}) =>
-    NumberFormat.decimalPattern(locale).format(value);
+    _decimal(locale, min: 0, max: 0).format(value);
+
+/// Cached formatters, keyed by locale and by the fraction digits asked for.
+///
+/// `NumberFormat.decimalPattern` is not free - it resolves the locale, loads
+/// its symbol table and parses a pattern string - and an order card formats a
+/// money amount and a line quantity for every row it scrolls past. Each
+/// instance is configured once here and never mutated afterwards, which is
+/// what makes sharing it safe.
+final Map<String, NumberFormat> _formatters = <String, NumberFormat>{};
+
+NumberFormat _decimal(String locale, {required int min, required int max}) =>
+    _formatters.putIfAbsent(
+      '$locale:$min:$max',
+      () => NumberFormat.decimalPattern(locale)
+        ..minimumFractionDigits = min
+        ..maximumFractionDigits = max,
+    );
