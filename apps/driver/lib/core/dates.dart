@@ -40,17 +40,25 @@ String _latinDigits(String formatted) {
   );
 }
 
+// Built once, not per call: `DateFormat` parses its pattern string and resolves
+// its locale on construction, and a shift's order history formats one or two
+// timestamps for every row it scrolls past. Top-level finals in Dart are lazy,
+// so these are still created after `initializeDateFormatting` has run.
+final DateFormat _dateTimeFormat = DateFormat('d MMMM، h:mm a', 'ar');
+final DateFormat _dateFormat = DateFormat('d MMMM y', 'ar');
+final DateFormat _timeFormat = DateFormat('h:mm a', 'ar');
+
 /// "14 مارس، 3:45 م"
 String formatDateTime(DateTime instant) =>
-    _latinDigits(DateFormat('d MMMM، h:mm a', 'ar').format(toRiyadh(instant)));
+    _latinDigits(_dateTimeFormat.format(toRiyadh(instant)));
 
 /// "14 مارس 2026"
 String formatDate(DateTime instant) =>
-    _latinDigits(DateFormat('d MMMM y', 'ar').format(toRiyadh(instant)));
+    _latinDigits(_dateFormat.format(toRiyadh(instant)));
 
 /// "3:45 م"
 String formatTime(DateTime instant) =>
-    _latinDigits(DateFormat('h:mm a', 'ar').format(toRiyadh(instant)));
+    _latinDigits(_timeFormat.format(toRiyadh(instant)));
 
 /// A countdown for the OTP resend button: "00:45".
 String formatCountdown(Duration remaining) {

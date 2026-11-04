@@ -60,18 +60,33 @@ class _TrackingMapState extends State<TrackingMap> {
   final Completer<GoogleMapController> _controller =
       Completer<GoogleMapController>();
 
+  /// The framed points the camera was last moved to.
+  ///
+  /// Refit when the shape of the journey changes - a driver who has turned a
+  /// corner has changed it, and a camera left where it was would be showing the
+  /// road they were on. But `didUpdateWidget` fires on every parent rebuild,
+  /// and on this screen the parent rebuilds for things that are not a movement:
+  /// a ten-second ticker that only ages the "آخر تحديث" line, a thirty-second
+  /// re-price that returned the same road. Animating for those left the map
+  /// permanently mid-ease while the customer was watching it, which reads as a
+  /// map that cannot settle. Comparing the points is what "a new fix" always
+  /// meant.
+  List<Coordinates>? _fitted;
+
   @override
   void didUpdateWidget(TrackingMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Refit on every new fix. A driver who has turned a corner has changed the
-    // shape of the journey, and a camera left where it was would be showing the
-    // road they were on.
+    if (listEquals(widget.view.framed, _fitted)) return;
     unawaited(_fit());
   }
 
   Future<void> _fit() async {
     final List<Coordinates> points = widget.view.framed;
     if (points.isEmpty) return;
+
+    // Recorded before the await, so a rebuild landing while the controller is
+    // still resolving does not queue a second animation to the same place.
+    _fitted = points;
 
     final GoogleMapController controller = await _controller.future;
     await controller.animateCamera(_cameraFor(points));

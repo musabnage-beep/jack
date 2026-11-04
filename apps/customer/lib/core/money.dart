@@ -48,13 +48,27 @@ int sarToHalalas(num riyals) {
 
 double halalasToSar(int halalas) => halalas / halalasPerRiyal;
 
+/// Cached formatters, keyed by locale and by the fraction digits asked for.
+///
+/// `NumberFormat.decimalPattern` is not free - it resolves the locale, loads
+/// its symbol table and parses a pattern string - and every function below is
+/// called once per product card, so a scrolling grid built a fresh identical
+/// formatter for each tile of each frame. Each instance is configured once here
+/// and never mutated afterwards, which is what makes sharing it safe.
+final Map<String, NumberFormat> _formatters = <String, NumberFormat>{};
+
+NumberFormat _decimal(String locale, {required int min, required int max}) =>
+    _formatters.putIfAbsent(
+      '$locale:$min:$max',
+      () => NumberFormat.decimalPattern(locale)
+        ..minimumFractionDigits = min
+        ..maximumFractionDigits = max,
+    );
+
 /// `1500` -> `'15%'`, for showing the VAT line's rate.
 String formatBasisPoints(int basisPoints, {String locale = 'ar'}) {
   final double percent = basisPoints / basisPointsPerPercent;
-  final NumberFormat format = NumberFormat.decimalPattern(locale)
-    ..maximumFractionDigits = 2
-    ..minimumFractionDigits = 0;
-  return '${format.format(percent)}٪';
+  return '${_decimal(locale, min: 0, max: 2).format(percent)}٪';
 }
 
 /// The customer-facing amount: `12345` -> `'123.45 ر.س'`.
@@ -66,10 +80,11 @@ String formatMoney(
   String locale = 'ar',
   bool withSymbol = true,
 }) {
-  final NumberFormat format = NumberFormat.decimalPattern(locale)
-    ..minimumFractionDigits = 2
-    ..maximumFractionDigits = 2;
-  final String amount = format.format(halalasToSar(halalas));
+  final String amount = _decimal(
+    locale,
+    min: 2,
+    max: 2,
+  ).format(halalasToSar(halalas));
   return withSymbol ? '$amount ر.س' : amount;
 }
 
@@ -77,9 +92,5 @@ String formatMoney(
 ///
 /// `stepQuantity` is 1 for a `piece` and may be 0.25 for a `kg`, so trailing
 /// zeros are trimmed: "2 كجم", not "2.000 كجم".
-String formatQuantity(num quantity, {String locale = 'ar'}) {
-  final NumberFormat format = NumberFormat.decimalPattern(locale)
-    ..maximumFractionDigits = 3
-    ..minimumFractionDigits = 0;
-  return format.format(quantity);
-}
+String formatQuantity(num quantity, {String locale = 'ar'}) =>
+    _decimal(locale, min: 0, max: 3).format(quantity);

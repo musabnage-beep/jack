@@ -14,11 +14,23 @@ const int kKilometreThresholdMeters = 1000;
 /// takes a different lane.
 String formatDistance(int meters, {String locale = 'ar'}) {
   if (meters < kKilometreThresholdMeters) {
-    return '${NumberFormat.decimalPattern(locale).format(meters)} م';
+    return '${_decimal(locale, max: 0).format(meters)} م';
   }
-
-  final NumberFormat format = NumberFormat.decimalPattern(locale)
-    ..maximumFractionDigits = 1
-    ..minimumFractionDigits = 0;
-  return '${format.format(meters / kKilometreThresholdMeters)} كم';
+  return '${_decimal(locale, max: 1).format(meters / kKilometreThresholdMeters)}'
+      ' كم';
 }
+
+// Cached per locale and precision, for the same reason as in `money.dart`: a
+// route card re-renders this on every location pulse, and `decimalPattern`
+// resolves the locale, loads a symbol table and parses a pattern every time it
+// is constructed. Configured once here and never mutated, which is what makes
+// sharing one instance safe.
+final Map<String, NumberFormat> _formatters = <String, NumberFormat>{};
+
+NumberFormat _decimal(String locale, {required int max}) =>
+    _formatters.putIfAbsent(
+      '$locale:$max',
+      () => NumberFormat.decimalPattern(locale)
+        ..minimumFractionDigits = 0
+        ..maximumFractionDigits = max,
+    );

@@ -135,6 +135,40 @@ class ProductListController extends ChangeNotifier {
   ApiException? get loadMoreError => _loadMoreError;
   int get total => _total;
 
+  List<Product>? _offers;
+  List<Product>? _offersFrom;
+
+  /// The discounted shelf, deepest discount first.
+  ///
+  /// Derived rather than stored, but cached against the list it was derived
+  /// from. The offers card on the home screen also watches the basket, so it
+  /// rebuilds on every tap of a "+" button, and filtering and sorting the whole
+  /// loaded catalogue inside that build redid O(n log n) of work for a change
+  /// that cannot affect the answer.
+  ///
+  /// The cache is keyed on the *identity* of the product list rather than on a
+  /// flag cleared by hand. Every path that changes the catalogue - `refresh`, a
+  /// landed page, a branch switch - assigns a new list, so this invalidates
+  /// itself and no future assignment can forget to.
+  List<Product> get offers {
+    final List<Product> loaded = _products.valueOrNull ?? const <Product>[];
+    final List<Product>? cached = _offers;
+    if (cached != null && identical(_offersFrom, loaded)) return cached;
+
+    final List<Product> computed =
+        <Product>[
+          for (final Product product in loaded)
+            if (product.isDiscounted && product.isPurchasable) product,
+        ]..sort(
+          (Product a, Product b) =>
+              b.discountBasisPoints.compareTo(a.discountBasisPoints),
+        );
+
+    _offersFrom = loaded;
+    _offers = computed;
+    return computed;
+  }
+
   set branchId(String value) {
     if (_branchId == value) return;
     _branchId = value;
