@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../models/catalog.dart';
 import '../models/enums.dart';
@@ -215,14 +218,59 @@ class _AddButton extends StatelessWidget {
   }
 }
 
+/// Vertical space a [ProductCard] needs *below* its image.
+///
+/// The card is a square image stacked on a text block, so its height is
+/// `width + this` - not a constant. It used to be pinned at a flat 268, which
+/// silently assumed one particular cell width; on this project's own reference
+/// phone (411dp wide, two columns of 184) every card overflowed, by 3.7px plain
+/// and 15px discounted. Widget tests could never catch it: the font `flutter
+/// test` ships gives every glyph a full em, so text there measures nothing like
+/// text on a device.
+///
+/// Budget, at the default text scale: `Space.md` padding top and bottom, two
+/// lines of `bodyMedium` for the name (it is `maxLines: 2`), and the price
+/// column - a struck-through `bodySmall` over a `titleSmall` - which is taller
+/// than the 40px add button beside it. Measured on device rather than summed
+/// from the tokens, because the Arabic face's line box is a few px looser than
+/// `fontSize * height` predicts.
+///
+/// A name that fits on one line just leaves more room for the `Spacer`, which
+/// is what it is there for.
+const double kProductCardTextExtent = 124;
+
 /// The grid every product listing uses, so a card is the same size on the home
 /// screen, in a category and in a search result.
-class ProductGridDelegate extends SliverGridDelegateWithMaxCrossAxisExtent {
-  const ProductGridDelegate()
-    : super(
-        maxCrossAxisExtent: 220,
-        mainAxisExtent: 268,
-        crossAxisSpacing: Space.md,
-        mainAxisSpacing: Space.md,
-      );
+///
+/// Not [SliverGridDelegateWithMaxCrossAxisExtent]: that can only derive a tile's
+/// height from its width by a *ratio*, and this card needs width plus a
+/// constant.
+class ProductGridDelegate extends SliverGridDelegate {
+  const ProductGridDelegate();
+
+  static const double _maxCrossAxisExtent = 220;
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) {
+    final int columns =
+        (constraints.crossAxisExtent / (_maxCrossAxisExtent + Space.md)).ceil();
+    final double usable = math.max(
+      0,
+      constraints.crossAxisExtent - Space.md * (columns - 1),
+    );
+    final double width = usable / columns;
+    final double height = width + kProductCardTextExtent;
+
+    return SliverGridRegularTileLayout(
+      crossAxisCount: columns,
+      mainAxisStride: height + Space.md,
+      crossAxisStride: width + Space.md,
+      childMainAxisExtent: height,
+      childCrossAxisExtent: width,
+      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
+    );
+  }
+
+  @override
+  bool shouldRelayout(ProductGridDelegate oldDelegate) => false;
 }
