@@ -24,6 +24,14 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<!-- Answers App Store Connect's Export Compliance question in the binary, so
+	     TestFlight does not block every upload on a manual questionnaire. False
+	     is the correct answer, not the convenient one: the only cryptography
+	     here is HTTPS through the platform's own stack, which ITSAppUsesNon-
+	     ExemptEncryption exists to exempt. It would have to become true if the
+	     app ever shipped its own cipher - then the French declaration applies. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<!-- The Maps SDK key, substituted at build time from MAPS_API_KEY in

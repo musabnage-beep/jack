@@ -1,0 +1,167 @@
+# Archives an iOS app and uploads it to TestFlight from a hosted macOS runner.
+#
+# This exists because the development machine is Windows, and nothing on Windows
+# can produce a signed IPA: `xcodebuild` and `codesign` are macOS-only. A hosted
+# `macos-latest` runner is the cheapest Mac in the plan - it is minutes rather
+# than hardware, and it is the same machine every time, which matters more for
+# signing than speed does.
+#
+# Deliberately `workflow_dispatch` only. A TestFlight build is a thing testers
+# are told to install and a version number that can never be reused, so it is
+# triggered by a person deciding to ship, not by a push.
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Which app to ship
+        required: true
+        type: choice
+        options: [customer, driver]
+      api_url:
+        description: API base URL, including the /api/v1 prefix
+        required: true
+        default: https://api.jackmarket.sa/api/v1
+        type: string
+
+concurrency:
+  # Per app: shipping the customer app should not cancel a driver upload.
+  group: ios-testflight-${{ inputs.app }}
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    name: TestFlight ${{ inputs.app }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    env:
+      APP_DIR: apps/${{ inputs.app }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.4'
+          channel: stable
+          cache: true
+
+      # Not a secret in the sense that matters - the key ships inside the IPA
+      # and can be read out of one - but a Cloud console restriction is per
+      # bundle id, so there is one key per app and they are not interchangeable.
+      # Indexed rather than branched: two steps with `if:` would both have to be
+      # kept in step with the xcconfig format.
+      - name: Write Maps.xcconfig
+        env:
+          MAPS_API_KEY: ${{ secrets[format('IOS_MAPS_API_KEY_{0}', inputs.app)] }}
+        run: |
+          printf 'MAPS_API_KEY = %s\n' "$MAPS_API_KEY" \
+            > "$APP_DIR/ios/Flutter/Maps.xcconfig"
+
+      - name: Write ExportOptions.plist
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          sed "s/REPLACE_WITH_TEAM_ID/$APPLE_TEAM_ID/" \
+            "$APP_DIR/ios/ExportOptions.plist.example" \
+            > "$APP_DIR/ios/ExportOptions.plist"
+
+      # The App Store Connect API key, as a file, because every xcodebuild and
+      # altool flag below takes a path rather than a value. An API key instead
+      # of an Apple ID because the account has mandatory 2FA and there is
+      # nobody here to type a six-digit code.
+      - name: Write App Store Connect API key
+        env:
+          PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/private_keys
+          printf '%s' "$PRIVATE_KEY" \
+            > ~/private_keys/AuthKey_${{ secrets.APPSTORE_API_KEY_ID }}.p8
+
+      - name: Pub get
+        working-directory: ${{ env.APP_DIR }}
+        run: flutter pub get
+
+      # Compiles the Dart snapshot and the plugin frameworks, and - the reason
+      # this step is separate - writes ios/Flutter/Generated.xcconfig, where the
+      # dart-defines below are persisted. The archive step re-runs xcodebuild
+      # and picks them up from there, so they do not need repeating.
+      #
+      # `--no-codesign` because signing happens in the archive, not here.
+      #
+      # The build number is the run number, which is the only value available
+      # that is guaranteed to increase: App Store Connect rejects a CFBundle-
+      # Version it has already seen, permanently, including for a build that was
+      # deleted.
+      - name: Build (unsigned)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          flutter build ios --release --no-codesign \
+            --build-number=${{ github.run_number }} \
+            --dart-define=API_URL='${{ inputs.api_url }}'
+
+      # -allowProvisioningUpdates with the API key is what makes automatic
+      # signing work on a machine nobody is signed in to: Xcode creates or
+      # renews the distribution certificate and the provisioning profile itself,
+      # instead of failing on an empty keychain. Without it, this job would need
+      # a .p12 and a .mobileprovision kept in secrets and renewed by hand once a
+      # year - which is the step that gets forgotten.
+      - name: Archive
+        working-directory: ${{ env.APP_DIR }}/ios
+        run: |
+          xcodebuild -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -archivePath build/Runner.xcarchive \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath ~/private_keys/AuthKey_${{ secrets.APPSTORE_API_KEY_ID }}.p8 \
+            -authenticationKeyID ${{ secrets.APPSTORE_API_KEY_ID }} \
+            -authenticationKeyIssuerID ${{ secrets.APPSTORE_API_ISSUER_ID }} \
+            archive
+
+      - name: Export IPA
+        working-directory: ${{ env.APP_DIR }}/ios
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath build/Runner.xcarchive \
+            -exportOptionsPlist ExportOptions.plist \
+            -exportPath build/ipa \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath ~/private_keys/AuthKey_${{ secrets.APPSTORE_API_KEY_ID }}.p8 \
+            -authenticationKeyID ${{ secrets.APPSTORE_API_KEY_ID }} \
+            -authenticationKeyIssuerID ${{ secrets.APPSTORE_API_ISSUER_ID }}
+
+      # Validate first. An upload that fails validation still consumes the build
+      # number, so a missing icon costs a rejected version rather than a retry.
+      - name: Validate
+        working-directory: ${{ env.APP_DIR }}/ios
+        run: |
+          xcrun altool --validate-app -f build/ipa/*.ipa -t ios \
+            --apiKey ${{ secrets.APPSTORE_API_KEY_ID }} \
+            --apiIssuer ${{ secrets.APPSTORE_API_ISSUER_ID }}
+
+      - name: Upload to TestFlight
+        working-directory: ${{ env.APP_DIR }}/ios
+        run: |
+          xcrun altool --upload-app -f build/ipa/*.ipa -t ios \
+            --apiKey ${{ secrets.APPSTORE_API_KEY_ID }} \
+            --apiIssuer ${{ secrets.APPSTORE_API_ISSUER_ID }}
+
+      # Crash reports from TestFlight arrive as addresses; without these they
+      # stay addresses. Kept for 90 days rather than forever because the dSYMs
+      # are only useful for as long as the build is installable.
+      - name: Keep the dSYMs
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsyms-${{ inputs.app }}-${{ github.run_number }}
+          path: ${{ env.APP_DIR }}/ios/build/Runner.xcarchive/dSYMs
+          retention-days: 90
+
+      # The private key is on a hosted runner that is destroyed anyway, but a
+      # cancelled job at the wrong moment is the one case where it would not be.
+      - name: Shred the API key
+        if: always()
+        run: rm -rf ~/private_keys

@@ -4,9 +4,13 @@
 
 > **تحذير أساسي:** كل ما بعد المرحلة 3 يتطلب **جهاز macOS**. لا يوجد بديل —
 > `xcodebuild` و `codesign` و `altool` أدوات Apple ولا تعمل على Windows. جهاز
-> التطوير الحالي هو Windows 11، لذلك خطّط لأحد الخيارات: جهاز Mac، أو
-> Mac mini سحابي (MacStadium / Scaleway)، أو `macos-latest` runner على
-> GitHub Actions للبناء والرفع الآلي.
+> التطوير الحالي هو Windows 11.
+>
+> **الحل مُنجَز ولا يحتاج شراء جهاز:** يوجد `macos-latest` runner جاهز في
+> `.github/workflows/ios-testflight.yml` يبني ويوقّع ويرفع إلى TestFlight بزر
+> واحد — انظر **المرحلة 5.5**. يبقى جهاز Mac مطلوبًا لشيء واحد فقط: التحقق من
+> تتبّع الموقع في الخلفية على iPhone حقيقي (المرحلة 5.2)، وهذا يمكن أن يفعله أي
+> شخص لديه Mac لساعة واحدة، أو يُؤجَّل إلى TestFlight الداخلي على جهازك.
 
 ---
 
@@ -208,26 +212,67 @@ cp apps/driver/ios/Flutter/Maps.xcconfig.example   apps/driver/ios/Flutter/Maps.
 `sa.jackmarket.jackCustomer` و `sa.jackmarket.jackDriver` كلٍّ على حدة — مفاتيح
 أندرويد مقيَّدة بتوقيع SHA-1 ولا تعمل هنا.
 
-### 5.4 البناء والأرشفة
+### 5.4 البناء والأرشفة يدويًا (إن كان لديك Mac)
 
 ```bash
 cd apps/driver
+cp ios/ExportOptions.plist.example ios/ExportOptions.plist
+# ثم ضع Team ID مكان REPLACE_WITH_TEAM_ID
 flutter build ipa --release \
   --dart-define=API_URL=https://api.jackmarket.sa/api/v1 \
   --export-options-plist=ios/ExportOptions.plist
-```
-
-ثم افتح `ios/Runner.xcworkspace` (لا `.xcodeproj`) إن احتجت التوقيع اليدوي،
-أو ارفع مباشرة:
-
-```bash
 xcrun altool --upload-app -f build/ios/ipa/*.ipa \
   -t ios --apiKey <KEY_ID> --apiIssuer <ISSUER_ID>
 ```
 
+افتح `ios/Runner.xcworkspace` (لا `.xcodeproj`) إن احتجت التوقيع اليدوي.
+
 > استخدم **App Store Connect API Key** (`Users and Access → Integrations`)
-> لا اسم مستخدم وكلمة سر. المفتاح يُنزَّل `.p8` مرة واحدة كذلك، ويعمل داخل
-> GitHub Actions بلا 2FA تفاعلي.
+> لا اسم مستخدم وكلمة سر. المفتاح يُنزَّل `.p8` مرة واحدة كذلك، ويعمل بلا 2FA
+> تفاعلي — ولهذا يعمل داخل GitHub Actions.
+
+### 5.5 البناء والرفع بلا Mac — `ios-testflight.yml`
+
+هذا هو المسار الموصى به، والمسار الوحيد المتاح من جهاز Windows.
+
+**التشغيل:** `GitHub → Actions → iOS TestFlight → Run workflow`، اختر التطبيق
+(`customer` أو `driver`) وعنوان الـ API، ثم `Run`. بعد ~15–25 دقيقة يظهر البناء
+في TestFlight.
+
+**الأسرار المطلوبة** (`Settings → Secrets and variables → Actions`):
+
+| الاسم                       | من أين                                                                     |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `APPLE_TEAM_ID`             | App Store Connect → Membership details (10 أحرف)                           |
+| `APPSTORE_API_KEY_ID`       | Users and Access → Integrations → App Store Connect API → مفتاح جديد       |
+| `APPSTORE_API_ISSUER_ID`    | نفس الصفحة، أعلى الجدول — واحد لكل حساب                                    |
+| `APPSTORE_API_PRIVATE_KEY`  | محتوى ملف `.p8` كاملًا بسطوره، بما فيها `-----BEGIN PRIVATE KEY-----`      |
+| `IOS_MAPS_API_KEY_CUSTOMER` | Google Cloud Console، مفتاح **iOS** مقيَّد بـ `sa.jackmarket.jackCustomer` |
+| `IOS_MAPS_API_KEY_DRIVER`   | مفتاح **iOS** ثانٍ مقيَّد بـ `sa.jackmarket.jackDriver`                    |
+
+دور مفتاح API يجب أن يكون **App Manager** على الأقل؛ `Developer` يرفع ولا يستطيع
+إدارة TestFlight.
+
+**كيف يعمل التوقيع بلا تسجيل دخول:** الهدفان مضبوطان على
+`CODE_SIGN_STYLE = Automatic`، وهذا عادةً يحتاج Xcode مسجّلًا بحساب. الحل هو
+`-allowProvisioningUpdates` مع `-authenticationKeyPath`: Xcode يُنشئ شهادة
+التوزيع والـ provisioning profile بنفسه عبر الـ API. البديل — حفظ `.p12` و
+`.mobileprovision` في الأسرار — يعمل أيضًا لكنه يحتاج تجديدًا يدويًا كل سنة،
+وهذه هي الخطوة التي تُنسى فينكسر البناء بعد عام.
+
+**رقم البناء هو `github.run_number`.** App Store Connect يرفض `CFBundleVersion`
+رآه سابقًا **رفضًا نهائيًا**، حتى لو حُذف ذلك البناء. رقم تشغيل الـ workflow هو
+القيمة الوحيدة المضمونة التزايد.
+
+**خطوة `Validate` قبل `Upload` مقصودة:** الرفع الفاشل يستهلك رقم البناء، فأيقونة
+ناقصة تكلّف إصدارًا محروقًا لا إعادة محاولة.
+
+**ثغرة واحدة باقية في تطبيق السائق:** `GoogleService-Info.plist` غير موجود ولا
+مُسجَّل في `Runner.xcodeproj`، فالإشعارات لن تعمل في بناء iOS.
+`FirebasePushMessages.start` يتعامل مع ذلك بهدوء (يطبع `push unavailable` ويرجع
+`false`، والطلبات تصل عند التحديث)، فالتطبيق لا ينهار — لكن السائق لن يُنبَّه.
+إضافة الملف تتطلب **سحبه داخل Xcode** ليُضاف إلى موارد الهدف؛ كتابته في المسار
+وحده لا يحزمه. هذه خطوة تحتاج Mac مرة واحدة.
 
 ---
 
@@ -235,15 +280,23 @@ xcrun altool --upload-app -f build/ios/ipa/*.ipa \
 
 1. `App Store Connect → My Apps → + → New App` لكل تطبيق، بنفس Bundle ID.
 2. ارفع البناء. المعالجة تستغرق 10–60 دقيقة.
-3. أجب على **Export Compliance**:
-   - التطبيق يستخدم HTTPS فقط، لا تشفير خاص
-   - الجواب: يستخدم تشفيرًا، لكنه **معفى** (exempt) لأنه قياسي عبر HTTPS
-   - يمكن تثبيت الجواب نهائيًا بإضافة
-     `ITSAppUsesNonExemptEncryption = false` في `Info.plist`، فلا يُسأل مع كل
-     بناء
-4. **Internal Testing** — حتى 100 عضو من فريقك، بلا مراجعة، فورًا.
+3. **Export Compliance — لا شيء تفعله.** `ITSAppUsesNonExemptEncryption = false`
+   مضاف في `Info.plist` للتطبيقين، فالسؤال لا يُطرح مع كل بناء. والجواب صحيح لا
+   مجرد مريح: التشفير الوحيد هنا هو HTTPS عبر مكدّس النظام، وهو بالضبط ما يعفيه
+   هذا المفتاح. لو شُحن تشفير خاص يومًا، يصبح `true` ويلزم الإقرار الفرنسي.
+4. **Internal Testing** — حتى 100 عضو من فريقك، بلا مراجعة، فورًا. هنا ترى
+   التطبيق على جهازك أول مرة: أضف Apple ID الخاص بك في
+   `Users and Access`، ثم `TestFlight → Internal Testing → +`، فتصلك دعوة،
+   وتثبّت تطبيق **TestFlight** من App Store وتفتح الدعوة منه.
 5. **External Testing** — حتى 10,000 مختبر، لكنه يحتاج **Beta App Review**
    (يوم إلى يومين). هنا تختبر السائقين الحقيقيين.
+
+> **التحذير الذي يسبق أي اختبار:** المختبر يفتح التطبيق على شاشة تسجيل دخول
+> بـ OTP. والإنتاج **لا يستطيع إرسال رسالة واحدة** —
+> `apps/api/src/auth/otp.transport.ts` لا يملك إلا `DevOtpTransport` الذي يطبع
+> الرمز في لوج السيرفر، ومخطّط البيئة يرفضه في الإنتاج. فبناء TestFlight بلا
+> مزوّد رسائل = مختبر لا يستطيع الدخول. هذا قرار شراء (Unifonic / Taqnyat /
+> Twilio) يجب حسمه قبل الدعوة الخارجية، لا بعدها.
 
 ---
 
@@ -377,23 +430,31 @@ Center بتعديل حقيقي لا بإعادة تقديم كما هو.
 
 **المجموع الواقعي: 3 إلى 6 أسابيع**، معظمها انتظار آبل لا عمل.
 
-| البند                   | التكلفة                                   |
-| ----------------------- | ----------------------------------------- |
-| Apple Developer Program | 99$/سنة                                   |
-| D-U-N-S                 | مجاني                                     |
-| Mac (إن لم يوجد)        | Mac mini M4 من ~599$، أو ~60$/شهر سحابيًا |
-| **الإجمالي الأول**      | **~100$ + تكلفة جهاز البناء**             |
+| البند                   | التكلفة                                                        |
+| ----------------------- | -------------------------------------------------------------- |
+| Apple Developer Program | 99$/سنة                                                        |
+| D-U-N-S                 | مجاني                                                          |
+| جهاز البناء             | **0$** — `macos-latest` runner، انظر 5.5                       |
+| دقائق GitHub Actions    | 2000 دقيقة/شهر مجانًا، لكن **macOS يُحسب ×10** → ~8–12 بناء    |
+| Mac لمرة واحدة          | للتحقق من 5.2 وإضافة `GoogleService-Info.plist` — ساعة مستعارة |
+| **الإجمالي الأول**      | **~100$**                                                      |
 
 ---
 
 ## الترتيب الموصى به
 
-1. **اليوم:** قدّم طلب D-U-N-S، وأنشئ Apple ID للشركة مع 2FA.
-2. **بالتوازي:** أصلح عطل تتبّع الموقع في الخلفية (5.2) — لا يحتاج حساب آبل،
-   ويحتاجه تطبيق السائق قبل أي شيء آخر.
-3. **بالتوازي:** أنشئ صفحة سياسة الخصوصية.
-4. **عند وصول D-U-N-S:** سجّل وادفع، وانتظر المكالمة.
-5. **عند التفعيل:** المعرّفات، مفتاح APNs، API Key.
-6. **بعد تجهيز Mac:** أول بناء → TestFlight داخلي.
-7. **بعد اختبار داخلي ناجح:** TestFlight خارجي مع سائقين حقيقيين.
-8. **أخيرًا:** تقديم للمراجعة — تطبيق العميل أولًا، فهو الأقل عرضة للرفض.
+1. **اليوم، أول شيء:** قدّم طلب D-U-N-S (المرحلة 1). **5–14 يوم عمل**، ولا شيء
+   في iOS يتقدّم بدونه، فكل يوم تأخير هنا يوم تأخير في النهاية.
+2. **اليوم أيضًا:** أنشئ Apple ID على `developer@jackmarket.sa` مع 2FA مربوط
+   برقم شركة دائم (المرحلة 2).
+3. **بالتوازي، لا يحتاج آبل:** حسم مزوّد الرسائل (OTP) — هذا هو ما يمنع أي
+   مختبر من الدخول، وهو قرار شراء لا كود.
+4. **عند وصول D-U-N-S:** سجّل وادفع 99$، وانتظر مكالمة آبل (يومان إلى أسبوعين).
+5. **عند التفعيل:** أنشئ App IDs للتطبيقين بقدراتهما، ومفتاح APNs، و
+   App Store Connect API Key، وسجّل التطبيقين في App Store Connect.
+6. **ضع الأسرار الستة في GitHub** (جدول 5.5)، ثم `Run workflow` على
+   `customer`. هذا أول بناء، وهو من المتصفح بلا Mac.
+7. **TestFlight داخلي:** أضف Apple ID الخاص بك، ثبّت تطبيق TestFlight على
+   iPhone، وافتح الدعوة — **هذه هي لحظة "أريد أن أرى التطبيق"**.
+8. **بعد ذلك:** السائق، ثم TestFlight خارجي مع سائقين حقيقيين.
+9. **أخيرًا:** تقديم للمراجعة — تطبيق العميل أولًا، فهو الأقل عرضة للرفض.

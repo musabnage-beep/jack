@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Copy to `ExportOptions.plist` and put the real Team ID in. That file is
+     ignored by git, not because a Team ID is secret - it ships in every IPA -
+     but because it does not exist until the Apple Developer Program enrolment
+     is approved, and a committed placeholder would fail every build with
+     "No signing certificate matching team" instead of an obvious absence.
+     The CI workflow writes this file from the APPLE_TEAM_ID secret.
+
+     Team ID: App Store Connect -> Membership details, or
+     `xcrun altool --list-providers` on the build machine. -->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>teamID</key>
+	<string>REPLACE_WITH_TEAM_ID</string>
+	<!-- Automatic matches the project: both Runner targets are
+	     CODE_SIGN_STYLE = Automatic, so Xcode resolves the distribution
+	     certificate and provisioning profile from the signed-in team rather
+	     than from names pinned here that would rot on renewal.
+
+	     This app's App ID additionally carries the Background Modes capability
+	     (location). Automatic signing regenerates the profile when the
+	     capability list changes; a manually pinned profile would silently
+	     export a binary whose entitlements no longer match it. -->
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>uploadSymbols</key>
+	<true/>
+	<key>stripSwiftSymbols</key>
+	<true/>
+</dict>
+</plist>
