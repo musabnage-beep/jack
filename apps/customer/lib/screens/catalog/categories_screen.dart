@@ -11,7 +11,7 @@ import '../../state/session_controller.dart';
 import '../../theme/colors.dart';
 import '../../theme/tokens.dart';
 import '../../ui/async_view.dart';
-import '../../ui/product_image.dart';
+import '../../ui/category_art.dart';
 import '../../ui/state_views.dart';
 
 /// The full aisle map.
@@ -123,8 +123,8 @@ class _CategoryBlock extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: Space.xs),
             child: Row(
               children: <Widget>[
-                ProductImage(
-                  url: category.imageUrl,
+                CategoryThumb(
+                  category: category,
                   size: 48,
                   borderRadius: BorderRadius.circular(Radii.md),
                 ),

@@ -8,8 +8,13 @@ import '../theme/tokens.dart';
 /// [Image.network] has no placeholder and its default error is a broken-image
 /// glyph on a transparent background, which in a grid of products reads as a
 /// rendering bug rather than as "no photo". Both the empty case and the failed
-/// case land on the same neutral tile here, because to a customer they are the
-/// same thing.
+/// case land on the same tile here, because to a customer they are the same
+/// thing.
+///
+/// That tile is branded rather than neutral. Most of the catalogue has no
+/// photograph, so this is not a rare edge - it is what the shelf mostly looks
+/// like, and a wall of grey "image not supported" glyphs is the single loudest
+/// reason the app reads as unfinished.
 class ProductImage extends StatelessWidget {
   const ProductImage({
     required this.url,
@@ -17,6 +22,7 @@ class ProductImage extends StatelessWidget {
     this.size,
     this.borderRadius,
     this.fit = BoxFit.cover,
+    this.fallbackIcon,
   });
 
   final String? url;
@@ -24,13 +30,17 @@ class ProductImage extends StatelessWidget {
   final BorderRadius? borderRadius;
   final BoxFit fit;
 
+  /// The glyph to draw when there is no photo. Defaults to a shopping bag;
+  /// callers that know the category pass its own icon instead.
+  final IconData? fallbackIcon;
+
   @override
   Widget build(BuildContext context) {
     final BorderRadius radius = borderRadius ?? Radii.cardRadius;
     final String? source = url;
 
     final Widget content = (source == null || source.isEmpty)
-        ? _Placeholder(size: size)
+        ? _Placeholder(size: size, icon: fallbackIcon)
         : LayoutBuilder(
             // The width is read from layout rather than from [size] because the
             // grid does not pass one: the card constrains this through an
@@ -50,7 +60,8 @@ class ProductImage extends StatelessWidget {
                   // a second ago. That re-decode happens on the raster path and
                   // is what drops the frames.
                   cacheWidth: _decodeWidth(context, constraints),
-                  errorBuilder: (_, _, _) => _Placeholder(size: size),
+                  errorBuilder: (_, _, _) =>
+                      _Placeholder(size: size, icon: fallbackIcon),
                   loadingBuilder:
                       (
                         BuildContext context,
@@ -79,21 +90,37 @@ class ProductImage extends StatelessWidget {
 }
 
 class _Placeholder extends StatelessWidget {
-  const _Placeholder({this.size});
+  const _Placeholder({this.size, this.icon});
 
   final double? size;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
     final JackColors colors = context.colors;
-    return ColoredBox(
-      color: colors.surfaceMuted,
-      child: Center(
-        child: Icon(
-          Icons.image_not_supported_outlined,
-          color: colors.textDisabled,
-          size: (size ?? 64) * 0.3,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        // A faint wash rather than a flat fill, so a grid of them has some
+        // depth instead of reading as one large grey rectangle.
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[colors.primarySurface, colors.surfaceMuted],
         ),
+      ),
+      child: LayoutBuilder(
+        // Same reason as the image itself: in a grid nobody passes [size], and
+        // a glyph sized off a 64px guess is a dot in a 170px tile.
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double extent = size ?? constraints.biggest.shortestSide;
+          return Center(
+            child: Icon(
+              icon ?? Icons.shopping_bag_outlined,
+              color: colors.primary.withValues(alpha: 0.38),
+              size: (extent.isFinite && extent > 0 ? extent : 64) * 0.34,
+            ),
+          );
+        },
       ),
     );
   }
