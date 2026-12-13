@@ -17,8 +17,8 @@ import '../../state/session_controller.dart';
 import '../../theme/colors.dart';
 import '../../theme/tokens.dart';
 import '../../ui/brand_chrome.dart';
+import '../../ui/category_art.dart';
 import '../../ui/product_card.dart';
-import '../../ui/product_image.dart';
 import '../../ui/state_views.dart';
 import '../../ui/status_badge.dart';
 import '../catalog/product_grid.dart';
@@ -174,8 +174,16 @@ class _HomeHeader extends StatelessWidget {
         _CategoryStrip(),
         _OffersSection(),
         Padding(
-          padding: EdgeInsets.fromLTRB(kScreenPadding, Space.xl, 0, 0),
-          child: Text('كل المنتجات'),
+          padding: EdgeInsets.fromLTRB(
+            kScreenPadding,
+            Space.xl,
+            kScreenPadding,
+            0,
+          ),
+          // The same component as every other shelf title, rather than a bare
+          // [Text] at the default body size: this one was visibly lighter than
+          // "الأقسام" and "عروض مميزة" directly above it.
+          child: _SectionHeader(title: 'كل المنتجات'),
         ),
       ],
     );
@@ -324,7 +332,10 @@ class _CategoryStrip extends StatelessWidget {
           ),
         ),
         SizedBox(
-          height: 104,
+          // The 64pt disc, the gap, and two lines of `labelSmall` at the
+          // Arabic face's line box - which is looser than `fontSize * height`
+          // predicts, so this is not 64 + 4 + 2 * 16.8.
+          height: 118,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: kScreenPadding),
@@ -364,11 +375,7 @@ class _CategoryTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(Radii.md),
         child: Column(
           children: <Widget>[
-            ProductImage(
-              url: category.imageUrl,
-              size: 60,
-              borderRadius: BorderRadius.circular(Radii.pill),
-            ),
+            CategoryThumb(category: category, size: 64),
             const SizedBox(height: Space.xs),
             Text(
               name,
