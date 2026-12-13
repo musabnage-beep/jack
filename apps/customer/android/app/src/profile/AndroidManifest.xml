@@ -4,4 +4,9 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- `targetSdk` 36 blocks plain HTTP, and the development API is plain HTTP
+         on a laptop. Profile-only, so a release build keeps the platform
+         default and refuses cleartext. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>
