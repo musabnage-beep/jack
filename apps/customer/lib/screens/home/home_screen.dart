@@ -384,6 +384,10 @@ class _CategoryTile extends StatelessWidget {
   }
 }
 
+/// Narrower than a grid cell on purpose: the row should show a card and a half
+/// so it reads as scrollable without needing an affordance.
+const double _kOfferCardWidth = 176;
+
 /// "عروض مميزة": the purple block at the top of the shop front.
 ///
 /// The reference design puts two things here - a purple promo banner reading
@@ -457,7 +461,11 @@ class _OffersSection extends StatelessWidget {
             ),
             const SizedBox(height: Space.md),
             SizedBox(
-              height: 268,
+              // Same rule as the grid: a card is its width plus the text block.
+              // Every card in here is discounted by definition, so every one of
+              // them carries the struck-through compare-at line - the tallest
+              // case the budget has to cover.
+              height: _kOfferCardWidth + kProductCardTextExtent,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: Space.lg),
@@ -466,7 +474,7 @@ class _OffersSection extends StatelessWidget {
                 itemBuilder: (BuildContext context, int index) {
                   final Product product = offers[index];
                   return SizedBox(
-                    width: 176,
+                    width: _kOfferCardWidth,
                     child: ProductCard(
                       product: product,
                       locale: locale,
