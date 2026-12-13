@@ -239,9 +239,11 @@ class _CartButton extends StatelessWidget {
       child: Material(
         color: colors.primary,
         shape: CircleBorder(
-          // A ring in the page colour, so the circle reads as sitting on top of
-          // the bar rather than punched through it.
-          side: BorderSide(color: colors.background, width: 4),
+          // A ring in the *bar's* colour, so the circle reads as sitting on top
+          // of the bar rather than punched through it. Not the page colour: the
+          // page is a soft tint and the bar is white, and the half of the circle
+          // that matters for this illusion is the half over the bar.
+          side: BorderSide(color: colors.surface, width: 4),
         ),
         elevation: 6,
         shadowColor: colors.primary.withValues(alpha: 0.5),

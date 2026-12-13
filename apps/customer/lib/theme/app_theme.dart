@@ -21,8 +21,13 @@ abstract final class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
-      scaffoldBackgroundColor: c.background,
-      canvasColor: c.background,
+      // The page is the *soft* background, not white. `surface` is also white in
+      // the light theme, so a white page made every card, sheet and list tile a
+      // white rectangle on a white rectangle, separated by nothing but a
+      // hairline border - which is the single reason the app read as flat. The
+      // soft tint costs one shade and gives every elevated thing an edge.
+      scaffoldBackgroundColor: c.backgroundSoft,
+      canvasColor: c.backgroundSoft,
       splashFactory: InkSparkle.splashFactory,
       extensions: <ThemeExtension<dynamic>>[c],
       colorScheme: ColorScheme(
@@ -53,7 +58,7 @@ abstract final class AppTheme {
       ),
       textTheme: text,
       appBarTheme: AppBarTheme(
-        backgroundColor: c.background,
+        backgroundColor: c.surface,
         foregroundColor: c.textPrimary,
         surfaceTintColor: Colors.transparent,
         elevation: 0,

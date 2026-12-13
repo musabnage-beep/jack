@@ -130,7 +130,26 @@ void main() {
     );
 
     expect(find.byType(Image), findsNothing);
-    expect(find.byIcon(Icons.image_not_supported_outlined), findsOneWidget);
+    // A shopping bag, not `image_not_supported`: most of this catalogue has no
+    // photograph, so the no-photo tile is what the shelf mostly looks like and
+    // it is drawn as a deliberate state rather than as a failure.
+    expect(find.byIcon(Icons.shopping_bag_outlined), findsOneWidget);
+  });
+
+  testWidgets('a caller that knows the category draws its glyph instead', (
+    WidgetTester tester,
+  ) async {
+    await pump(
+      tester,
+      const SizedBox(
+        width: 170,
+        height: 170,
+        child: ProductImage(url: null, fallbackIcon: Icons.eco_rounded),
+      ),
+    );
+
+    expect(find.byIcon(Icons.eco_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.shopping_bag_outlined), findsNothing);
   });
 
   testWidgets('an empty url is the same thing as no url', (

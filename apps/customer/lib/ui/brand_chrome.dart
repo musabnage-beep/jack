@@ -45,7 +45,20 @@ class BrandAppBar extends StatelessWidget implements PreferredSizeWidget {
       // control the customer presses, and a centred button reads as a heading.
       centerTitle: false,
       titleSpacing: kScreenPadding,
-      backgroundColor: colors.primary,
+      // The fill is in [flexibleSpace] so it can be a gradient; a flat purple
+      // block is the one part of the chrome that still looked printed rather
+      // than designed, and this is the same ramp the offers card and the splash
+      // already use, so the header now matches what the customer saw on launch.
+      backgroundColor: Colors.transparent,
+      flexibleSpace: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
+            colors: <Color>[colors.primary, colors.secondary],
+          ),
+        ),
+      ),
       foregroundColor: colors.onPrimary,
       systemOverlayStyle: SystemUiOverlayStyle.light,
     );

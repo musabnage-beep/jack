@@ -46,6 +46,12 @@ class ProductCard extends StatelessWidget {
     return Material(
       color: colors.surface,
       borderRadius: Radii.cardRadius,
+      // A card now sits on a soft page rather than on white, so it is allowed a
+      // shadow. One elevation step, not two: the grid is a field of cards and a
+      // deep shadow on every one of them turns into grey haze.
+      elevation: 1,
+      shadowColor: colors.textPrimary.withValues(alpha: 0.30),
+      surfaceTintColor: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         borderRadius: Radii.cardRadius,
