@@ -332,7 +332,10 @@ class _CategoryStrip extends StatelessWidget {
           ),
         ),
         SizedBox(
-          height: 108,
+          // The 64pt disc, the gap, and two lines of `labelSmall` at the
+          // Arabic face's line box - which is looser than `fontSize * height`
+          // predicts, so this is not 64 + 4 + 2 * 16.8.
+          height: 118,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: kScreenPadding),

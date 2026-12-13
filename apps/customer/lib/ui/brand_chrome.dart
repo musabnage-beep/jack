@@ -49,8 +49,13 @@ class BrandAppBar extends StatelessWidget implements PreferredSizeWidget {
       // block is the one part of the chrome that still looked printed rather
       // than designed, and this is the same ramp the offers card and the splash
       // already use, so the header now matches what the customer saw on launch.
+      //
+      // A [Container] rather than a [DecoratedBox]: given no child the former
+      // expands to fill the constraints it is handed and the latter collapses
+      // to nothing, so a `DecoratedBox` paints a gradient zero pixels tall and
+      // the header comes out the colour of the page behind it.
       backgroundColor: Colors.transparent,
-      flexibleSpace: DecoratedBox(
+      flexibleSpace: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: AlignmentDirectional.topStart,
