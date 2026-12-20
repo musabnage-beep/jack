@@ -64,6 +64,19 @@ export const envSchema = z
     OTP_MAX_ATTEMPTS: positiveInt(5),
     OTP_TRANSPORT: z.enum(['dev', 'twilio']).default('dev'),
 
+    /**
+     * Preview login: one phone number that signs in with a fixed code instead of
+     * a real SMS. It exists so a demo build can be handed to someone before an
+     * SMS vendor is wired up - they type the number and the published code and
+     * land in the app. The two are set together, and the code must look like a
+     * real OTP (six digits) so the handset's code field accepts it.
+     *
+     * Forbidden in production below: a fixed, shareable credential that mints a
+     * session is precisely what a live deployment must never carry.
+     */
+    PREVIEW_LOGIN_PHONE: optionalString,
+    PREVIEW_LOGIN_CODE: optionalString,
+
     PAYMENT_PROVIDER: z.enum(['mock', 'moyasar']).default('mock'),
     MOYASAR_API_URL: nonEmpty.default('https://api.moyasar.com/v1'),
     MOYASAR_SECRET_KEY: optionalString,
@@ -147,7 +160,36 @@ export const envSchema = z
       });
     }
 
+    // Preview login is all-or-nothing, in every environment. A phone without a
+    // code accepts no login, and a code without a phone guards nothing - both
+    // are silent misconfigurations that would only surface as a demo that will
+    // not sign in.
+    if ((env.PREVIEW_LOGIN_PHONE === undefined) !== (env.PREVIEW_LOGIN_CODE === undefined)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [env.PREVIEW_LOGIN_PHONE === undefined ? 'PREVIEW_LOGIN_PHONE' : 'PREVIEW_LOGIN_CODE'],
+        message: 'PREVIEW_LOGIN_PHONE and PREVIEW_LOGIN_CODE must be set together',
+      });
+    }
+    if (env.PREVIEW_LOGIN_CODE !== undefined && !/^\d{6}$/.test(env.PREVIEW_LOGIN_CODE)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['PREVIEW_LOGIN_CODE'],
+        message: 'PREVIEW_LOGIN_CODE must be six digits so the app accepts it',
+      });
+    }
+
     if (env.NODE_ENV !== 'production') return;
+
+    if (env.PREVIEW_LOGIN_PHONE !== undefined || env.PREVIEW_LOGIN_CODE !== undefined) {
+      // A published number-and-code pair that hands back a real session. In
+      // production that is an open door, not a convenience.
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['PREVIEW_LOGIN_PHONE'],
+        message: 'PREVIEW_LOGIN_PHONE is a fixed credential and is unusable in production',
+      });
+    }
 
     if (env.PUSH_TRANSPORT === 'log') {
       // It writes the notification to stdout. A driver with an order waiting

@@ -30,6 +30,16 @@ export class OtpService {
    */
   async request(phone: string, purpose: OtpPurpose): Promise<{ expiresAt: Date }> {
     const ttlMs = this.config.get('OTP_TTL_SECONDS') * 1000;
+
+    // The preview number never touches the OtpCode table or the transport: the
+    // only code that will verify is the fixed one in the environment, so there
+    // is nothing to store and no SMS to send. Returning an expiry keeps the
+    // handset's "code sent" screen behaving exactly as it does for a real send.
+    // validateEnv forbids the preview variables in production.
+    if (this.isPreviewPhone(phone)) {
+      return { expiresAt: new Date(Date.now() + ttlMs) };
+    }
+
     const windowStart = new Date(Date.now() - ttlMs);
 
     const recent = await this.prisma.otpCode.findMany({
@@ -81,6 +91,13 @@ export class OtpService {
    * and every failure burns an attempt so codes cannot be brute-forced.
    */
   async verify(phone: string, purpose: OtpPurpose, code: string): Promise<void> {
+    // The preview number is proven by the one fixed code in the environment, not
+    // by a row in the table. It fails with the same error a wrong real code does.
+    if (this.isPreviewPhone(phone)) {
+      if (this.matchesPreviewCode(code)) return;
+      throw AppException.badRequest(ERROR_CODES.OTP_INVALID, 'That code is not correct.');
+    }
+
     const record = await this.prisma.otpCode.findFirst({
       where: { phone, purpose, consumedAt: null },
       orderBy: { createdAt: 'desc' },
@@ -157,6 +174,25 @@ export class OtpService {
 
   private matches(phone: string, code: string, expected: string): boolean {
     const actual = Buffer.from(this.hash(phone, code));
+    const stored = Buffer.from(expected);
+    if (actual.length !== stored.length) return false;
+    return timingSafeEqual(actual, stored);
+  }
+
+  /**
+   * Whether this is the configured demo number. Undefined - the normal case and
+   * the only case in production - means no number is privileged and every login
+   * goes through a real code.
+   */
+  private isPreviewPhone(phone: string): boolean {
+    const preview = this.config.get('PREVIEW_LOGIN_PHONE');
+    return preview !== undefined && preview === phone;
+  }
+
+  private matchesPreviewCode(code: string): boolean {
+    const expected = this.config.get('PREVIEW_LOGIN_CODE');
+    if (expected === undefined) return false;
+    const actual = Buffer.from(code);
     const stored = Buffer.from(expected);
     if (actual.length !== stored.length) return false;
     return timingSafeEqual(actual, stored);

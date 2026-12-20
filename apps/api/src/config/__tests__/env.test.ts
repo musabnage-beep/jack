@@ -81,6 +81,37 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...base, PUSH_TRANSPORT: 'fcm' })).toThrow(/FCM_PROJECT_ID/);
   });
 
+  describe('preview login', () => {
+    it('accepts a complete preview pair outside production', () => {
+      const env = validateEnv({
+        ...base,
+        PREVIEW_LOGIN_PHONE: '+966500000000',
+        PREVIEW_LOGIN_CODE: '000000',
+      });
+
+      expect(env.PREVIEW_LOGIN_PHONE).toBe('+966500000000');
+      expect(env.PREVIEW_LOGIN_CODE).toBe('000000');
+    });
+
+    it('refuses a phone without a code', () => {
+      expect(() => validateEnv({ ...base, PREVIEW_LOGIN_PHONE: '+966500000000' })).toThrow(
+        /must be set together/,
+      );
+    });
+
+    it('refuses a code without a phone', () => {
+      expect(() => validateEnv({ ...base, PREVIEW_LOGIN_CODE: '000000' })).toThrow(
+        /must be set together/,
+      );
+    });
+
+    it('refuses a code that is not six digits', () => {
+      expect(() =>
+        validateEnv({ ...base, PREVIEW_LOGIN_PHONE: '+966500000000', PREVIEW_LOGIN_CODE: '12ab' }),
+      ).toThrow(/six digits/);
+    });
+  });
+
   describe('production', () => {
     const prod = {
       ...base,
@@ -113,6 +144,17 @@ describe('validateEnv', () => {
 
     it('refuses the developer OTP transport', () => {
       expect(() => validateEnv({ ...prod, OTP_TRANSPORT: 'dev' })).toThrow(/OTP_TRANSPORT/);
+    });
+
+    it('refuses a preview login credential', () => {
+      // A fixed, shareable number-and-code pair that mints a session.
+      expect(() =>
+        validateEnv({
+          ...prod,
+          PREVIEW_LOGIN_PHONE: '+966500000000',
+          PREVIEW_LOGIN_CODE: '000000',
+        }),
+      ).toThrow(/PREVIEW_LOGIN_PHONE is a fixed credential/);
     });
 
     it('requires Redis so instances share state', () => {
