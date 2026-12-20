@@ -1,0 +1,51 @@
+# Render Blueprint for a public preview deployment of the Jack Market API.
+#
+# This runs the API in NODE_ENV=development on purpose: a production boot
+# refuses to start without a real SMS vendor, FCM, a payment provider and
+# Redis (see apps/api/src/config/env.ts). A demo needs none of those, so it
+# runs the dev transports plus the preview-login short-circuit.
+#
+# DATABASE_URL is wired from the managed database with fromDatabase, so the
+# connection string never appears in this file or in the repository.
+databases:
+  - name: jack-db
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: jack-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: customer-ui-replication
+    repo: https://github.com/musabnage-beep/jack
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    # Migrate, seed, then start. The Prisma CLI is kept in the runtime image
+    # for exactly this.
+    dockerCommand: sh -c "pnpm db:deploy && pnpm db:seed && node dist/main.js"
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: jack-db
+          property: connectionString
+      - key: NODE_ENV
+        value: development
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      # Demo credential: this one phone number signs in with the fixed code
+      # below instead of a real SMS. Forbidden in production by validateEnv.
+      - key: PREVIEW_LOGIN_PHONE
+        value: "+966500000000"
+      - key: PREVIEW_LOGIN_CODE
+        value: "000000"
+      # The app reads API_PORT; Render routes to PORT. Keep them equal.
+      - key: API_PORT
+        value: "10000"
+      - key: PORT
+        value: "10000"
