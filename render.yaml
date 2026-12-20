@@ -23,9 +23,11 @@ services:
     repo: https://github.com/musabnage-beep/jack
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
-    # Migrate, seed, then start. The Prisma CLI is kept in the runtime image
-    # for exactly this. Render already runs this through `sh -c`, so no wrapper.
-    dockerCommand: pnpm db:deploy && pnpm db:seed && node dist/main.js
+    # Migrate, seed, then start. Render execs dockerCommand as a bare argv with
+    # no shell, so `&&` only works inside a package script (pnpm runs those
+    # through a shell). The seed is idempotent, so re-running on a cold start is
+    # safe. The Prisma CLI is kept in the runtime image for exactly this.
+    dockerCommand: pnpm start:render
     healthCheckPath: /api/v1/health
     envVars:
       - key: DATABASE_URL
