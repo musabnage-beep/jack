@@ -48,6 +48,7 @@ String _latinDigits(String formatted) {
 // are still created after `initializeDateFormatting` has run.
 final DateFormat _dateTimeFormat = DateFormat('d MMMM، h:mm a', 'ar');
 final DateFormat _dateFormat = DateFormat('d MMMM y', 'ar');
+final DateFormat _dayFormat = DateFormat('d MMMM', 'ar');
 final DateFormat _timeFormat = DateFormat('h:mm a', 'ar');
 
 /// "14 مارس، 3:45 م"
@@ -57,6 +58,34 @@ String formatDateTime(DateTime instant) =>
 /// "14 مارس 2026"
 String formatDate(DateTime instant) =>
     _latinDigits(_dateFormat.format(toRiyadh(instant)));
+
+/// "اليوم - 4:00 م", "أمس - 2:30 ص", "12 مايو - 10:30 ص"
+///
+/// The stamp on a row in the orders list. A customer reads that list to find
+/// one of their own orders again, and for the two days that cover almost every
+/// order still worth opening, "اليوم" places it faster than a numbered date
+/// does. Older rows get the date, because past a day or two "قبل 9 أيام" is the
+/// harder of the two to turn back into a day.
+///
+/// The comparison is in the store's day, not the phone's: an order placed at
+/// 11pm Riyadh time is still today's order for a customer whose handset is set
+/// to another country.
+String formatOrderStamp(DateTime instant) {
+  final DateTime local = toRiyadh(instant);
+  final DateTime now = toRiyadh(DateTime.now());
+  final int days = DateTime(
+    now.year,
+    now.month,
+    now.day,
+  ).difference(DateTime(local.year, local.month, local.day)).inDays;
+
+  final String day = switch (days) {
+    0 => 'اليوم',
+    1 => 'أمس',
+    _ => _latinDigits(_dayFormat.format(local)),
+  };
+  return '$day - ${formatTime(instant)}';
+}
 
 /// "3:45 م"
 String formatTime(DateTime instant) =>

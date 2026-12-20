@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The one brand colour Android needs as a flat value.
+
+    `windowSplashScreenBackground` takes a colour, not a drawable, so the API
+    31+ starting window cannot use the gradient the rest of the launch uses.
+    This is its top stop - Palette.brandGradientTop - because the icon sits in
+    the upper half of that screen.
+-->
+<resources>
+    <color name="jack_brand">#FF6630C6</color>
+</resources>

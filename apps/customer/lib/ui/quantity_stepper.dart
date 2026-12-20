@@ -50,49 +50,66 @@ class QuantityStepper extends StatelessWidget {
 
     return Container(
       height: height,
+      // A rounded rectangle on a flat grey fill, which is how the reference
+      // draws it - not a bordered pill. The border was a second edge on a
+      // control that already has one in its fill, and inside a white card it
+      // read as a form field rather than as two buttons around a number.
       decoration: BoxDecoration(
         color: colors.surfaceMuted,
-        borderRadius: BorderRadius.circular(Radii.pill),
-        border: Border.all(color: colors.border),
+        borderRadius: BorderRadius.circular(Radii.md),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          _Step(
-            // Reaching zero removes the line, which is the server's contract
-            // for `setQuantity` - so there is no separate delete button to
-            // fall out of sync with this one.
-            icon: quantity <= 1 ? Icons.delete_outline_rounded : Icons.remove,
-            enabled: canDecrease,
-            height: height,
-            onTap: () => onChanged(quantity - 1),
-            semanticLabel: quantity <= 1 ? 'إزالة المنتج' : 'إنقاص الكمية',
-          ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 44),
-            child: Center(
-              child: busy
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(
-                      _display,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontFeatures: tabularFigures,
-                      ),
-                    ),
+      // Minus at the left and plus at the right, pinned, in an app that is
+      // otherwise right-to-left. That is how the reference draws it, and it is
+      // also the arrangement every stepper a customer has ever used has: the
+      // two ends of this control mean "less" and "more", which is a number line
+      // and not a sentence, and a number line does not mirror. Left alone the
+      // page's direction put the delete button where the + belonged, which is
+      // the worst possible pair of buttons to swap.
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _Step(
+              // Reaching zero removes the line, which is the server's contract
+              // for `setQuantity` - so there is no separate delete button to
+              // fall out of sync with this one.
+              icon: quantity <= 1 ? Icons.delete_outline_rounded : Icons.remove,
+              enabled: canDecrease,
+              height: height,
+              onTap: () => onChanged(quantity - 1),
+              semanticLabel: quantity <= 1 ? 'إزالة المنتج' : 'إنقاص الكمية',
             ),
-          ),
-          _Step(
-            icon: Icons.add,
-            enabled: canIncrease,
-            height: height,
-            onTap: () => onChanged(quantity + 1),
-            semanticLabel: 'زيادة الكمية',
-          ),
-        ],
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44),
+              child: Center(
+                child: busy
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(
+                        _display,
+                        textAlign: TextAlign.center,
+                        // The label itself still reads right-to-left: it is
+                        // "2 كجم", a number and an Arabic unit, and in a
+                        // left-to-right paragraph the two swap places.
+                        textDirection: TextDirection.rtl,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontFeatures: tabularFigures,
+                        ),
+                      ),
+              ),
+            ),
+            _Step(
+              icon: Icons.add,
+              enabled: canIncrease,
+              height: height,
+              onTap: () => onChanged(quantity + 1),
+              semanticLabel: 'زيادة الكمية',
+            ),
+          ],
+        ),
       ),
     );
   }

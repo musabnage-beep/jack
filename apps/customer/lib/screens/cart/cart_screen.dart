@@ -16,6 +16,7 @@ import '../../state/session_controller.dart';
 import '../../theme/colors.dart';
 import '../../theme/tokens.dart';
 import '../../ui/async_view.dart';
+import '../../ui/brand_chrome.dart';
 import '../../ui/buttons.dart';
 import '../../ui/price_text.dart';
 import '../../ui/product_image.dart';
@@ -93,15 +94,24 @@ class _CartScreenState extends State<CartScreen> {
     _drainError(cart);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('السلة'),
+      // The same header every other tab wears. The reference gives the basket
+      // no title of its own - the store selector on the left, one glyph on the
+      // right - and the tab bar underneath already says which screen this is.
+      //
+      // That glyph is an ×, and the only thing on this screen it can honestly
+      // mean is "empty the basket": the cart is a destination, not a sheet, so
+      // there is nothing here to close.
+      appBar: JackLocationBar(
+        label: branch?.name.ar ?? 'اختر الفرع',
+        onTap: () => context.push('/branches'),
         actions: <Widget>[
           if (!cart.isEmpty)
             IconButton(
-              icon: const Icon(Icons.delete_sweep_outlined),
+              icon: const Icon(Icons.close_rounded),
               tooltip: 'إفراغ السلة',
               onPressed: () => unawaited(_confirmClear()),
             ),
+          const SizedBox(width: Space.sm),
         ],
       ),
       body: SafeArea(
@@ -149,8 +159,9 @@ class _CartScreenState extends State<CartScreen> {
                   ),
                   const SizedBox(height: Space.md),
                 ],
+                const _CouponRow(),
                 if (branch != null) ...<Widget>[
-                  const SizedBox(height: Space.sm),
+                  const SizedBox(height: Space.md),
                   _FreeDeliveryHint(branch: branch, subtotal: value.subtotal),
                 ],
               ],
@@ -186,58 +197,69 @@ class _CartRow extends StatelessWidget {
     final TextTheme text = Theme.of(context).textTheme;
     final CartLineIssue? issue = line.issue;
 
+    // One row, not two: name over unit over price hard against the start edge,
+    // the stepper in the middle, the photograph at the end. That is the
+    // arrangement the reference draws, and it is what let the row lose a line -
+    // the stepper used to sit on a second row of its own under everything else.
+    //
+    // No outline while the line is fine. A white card on the page tint is drawn
+    // by its shadow in this design; the border comes back in red when the
+    // server has something to say about the line, because that *is* worth an
+    // edge.
     return Container(
       padding: const EdgeInsets.all(Space.md),
       decoration: BoxDecoration(
         color: colors.surface,
         borderRadius: Radii.cardRadius,
-        border: Border.all(color: issue == null ? colors.border : colors.error),
+        border: issue == null
+            ? null
+            : Border.all(color: colors.error, width: 1.5),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: colors.textPrimary.withValues(alpha: 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
       child: Column(
         children: <Widget>[
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              InkWell(
-                onTap: onOpen,
-                borderRadius: BorderRadius.circular(Radii.md),
-                child: ProductImage(
-                  url: line.imageUrl,
-                  size: 64,
-                  borderRadius: BorderRadius.circular(Radii.md),
-                ),
-              ),
-              const SizedBox(width: Space.md),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    InkWell(
-                      onTap: onOpen,
-                      child: Text(
+                child: InkWell(
+                  onTap: onOpen,
+                  borderRadius: BorderRadius.circular(Radii.sm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
                         line.name.resolve(locale),
-                        style: text.bodyMedium,
+                        style: text.titleSmall,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                    ),
-                    const SizedBox(height: Space.xxs),
-                    Text(
-                      '${formatMoney(line.unitPrice)} / ${line.unit.label}',
-                      style: text.bodySmall?.copyWith(
-                        color: colors.textSecondary,
+                      const SizedBox(height: Space.xxs),
+                      // The size being bought, not the unit price. The
+                      // reference's second line is "1 كيلو" - what is in the
+                      // bag - and the figure underneath it is what this line
+                      // costs. Printing the unit price here as well made three
+                      // numbers on a row that needs two.
+                      Text(
+                        '${formatQuantity(line.quantity * line.stepQuantity)} '
+                        '${line.unit.label}',
+                        style: text.bodySmall?.copyWith(
+                          color: colors.textSecondary,
+                        ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: Space.xs),
+                      PriceText(line.lineTotal, style: text.titleSmall),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(width: Space.sm),
-              PriceText(line.lineTotal, style: text.titleSmall),
-            ],
-          ),
-          const SizedBox(height: Space.md),
-          Row(
-            children: <Widget>[
               QuantityStepper(
                 quantity: line.quantity,
                 // The shelf, not the global cap. Letting + run past what the
@@ -251,20 +273,81 @@ class _CartRow extends StatelessWidget {
                 step: line.stepQuantity,
                 unit: line.unit,
                 busy: busy,
+                compact: true,
                 onChanged: onChanged,
               ),
-              const Spacer(),
-              if (issue != null)
-                Flexible(
-                  child: Text(
-                    issue.label,
-                    style: text.labelSmall?.copyWith(color: colors.error),
-                    textAlign: TextAlign.end,
-                  ),
+              const SizedBox(width: Space.sm),
+              InkWell(
+                onTap: onOpen,
+                borderRadius: BorderRadius.circular(Radii.md),
+                child: ProductImage(
+                  url: line.imageUrl,
+                  size: 64,
+                  borderRadius: BorderRadius.circular(Radii.md),
                 ),
+              ),
             ],
           ),
+          if (issue != null) ...<Widget>[
+            const SizedBox(height: Space.sm),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                issue.label,
+                style: text.labelSmall?.copyWith(color: colors.error),
+              ),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+/// "إضافة كوبون خصم", under the last line of the basket.
+///
+/// A link rather than a field. The code has to be validated against a quote -
+/// the server decides whether it applies, and to what - and the quote is built
+/// on the checkout screen out of the fulfilment type and the address, neither
+/// of which exists yet here. So this opens the screen that owns the box instead
+/// of growing a second one that cannot answer.
+class _CouponRow extends StatelessWidget {
+  const _CouponRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.sm),
+      child: Material(
+        color: colors.surfaceMuted,
+        borderRadius: BorderRadius.circular(Radii.md),
+        child: InkWell(
+          onTap: () => context.push('/checkout'),
+          borderRadius: BorderRadius.circular(Radii.md),
+          child: SizedBox(
+            height: ControlHeight.md,
+            child: Row(
+              children: <Widget>[
+                const SizedBox(width: Space.lg),
+                Icon(
+                  Icons.local_offer_outlined,
+                  size: 18,
+                  color: colors.textSecondary,
+                ),
+                const SizedBox(width: Space.sm),
+                Text(
+                  'إضافة كوبون خصم',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(color: colors.textSecondary),
+                ),
+                const Spacer(),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -321,9 +404,17 @@ class _CheckoutBar extends StatelessWidget {
         kScreenPadding,
         Space.md + MediaQuery.viewPaddingOf(context).bottom,
       ),
+      // A shadow instead of a rule, the same way the tab bar below it is
+      // separated from the page.
       decoration: BoxDecoration(
         color: colors.surface,
-        border: Border(top: BorderSide(color: colors.border)),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: colors.overlay.withValues(alpha: 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
+          ),
+        ],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -340,18 +431,29 @@ class _CheckoutBar extends StatelessWidget {
           ],
           Row(
             children: <Widget>[
+              // Still "المجموع الفرعي" where the reference prints "الإجمالي".
+              // VAT, delivery and any coupon are decided by the quote on the
+              // next screen, and a figure labelled "total" that the checkout
+              // then adds to is the one difference between this design and the
+              // reference that is worth keeping.
               Text(
                 'المجموع الفرعي',
                 style: text.bodyMedium?.copyWith(color: colors.textSecondary),
               ),
               const Spacer(),
-              PriceText(cart.subtotal, style: text.titleMedium),
+              PriceText(
+                cart.subtotal,
+                style: text.titleLarge,
+                color: colors.textPrimary,
+              ),
             ],
           ),
           const SizedBox(height: Space.md),
+          // No arrow. The reference's button is a purple block with one word
+          // centred in it, and the glyph was pointing the wrong way anyway on
+          // the half of the fleet that reads this screen left-to-right.
           AppButton(
             label: 'إتمام الطلب',
-            icon: Icons.arrow_back_rounded,
             onPressed: belowMinimum
                 ? null
                 : () async => context.push('/checkout'),

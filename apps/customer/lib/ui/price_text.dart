@@ -68,6 +68,11 @@ class ComparePriceText extends StatelessWidget {
 }
 
 /// The "-25٪" badge. Takes basis points, because that is what the API deals in.
+///
+/// Purple and stadium-shaped, which is how the reference pack draws it on a
+/// product card. It used to be a red rounded rectangle - red is the colour this
+/// app uses for *errors*, and a card with a red chip on it reads at a glance as
+/// a card with something wrong on it rather than a bargain.
 class DiscountBadge extends StatelessWidget {
   const DiscountBadge(this.basisPoints, {super.key});
 
@@ -81,14 +86,14 @@ class DiscountBadge extends StatelessWidget {
         horizontal: Space.sm,
         vertical: Space.xxs,
       ),
-      decoration: BoxDecoration(
-        color: colors.error,
-        borderRadius: BorderRadius.circular(Radii.sm),
+      decoration: ShapeDecoration(
+        color: colors.primary,
+        shape: const StadiumBorder(),
       ),
       child: Text(
-        '-${formatBasisPoints(basisPoints)}',
+        '-${formatDiscountPercent(basisPoints)}',
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: colors.onError,
+          color: colors.onPrimary,
           fontWeight: FontWeight.w700,
         ),
       ),

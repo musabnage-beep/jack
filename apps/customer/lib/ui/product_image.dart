@@ -23,6 +23,7 @@ class ProductImage extends StatelessWidget {
     this.borderRadius,
     this.fit = BoxFit.cover,
     this.fallbackIcon,
+    this.fallbackEmoji,
   });
 
   final String? url;
@@ -34,13 +35,22 @@ class ProductImage extends StatelessWidget {
   /// callers that know the category pass its own icon instead.
   final IconData? fallbackIcon;
 
+  /// Preferred over [fallbackIcon] when both are given.
+  ///
+  /// A grid where every tile is the same tinted shopping bag tells the customer
+  /// nothing except that the shop has no photographs. The *category's* picture
+  /// on each tile at least says what is in the packet, and it makes a shelf of
+  /// twenty products look like twenty different things, which is most of what a
+  /// photograph was doing there.
+  final String? fallbackEmoji;
+
   @override
   Widget build(BuildContext context) {
     final BorderRadius radius = borderRadius ?? Radii.cardRadius;
     final String? source = url;
 
     final Widget content = (source == null || source.isEmpty)
-        ? _Placeholder(size: size, icon: fallbackIcon)
+        ? _Placeholder(size: size, icon: fallbackIcon, emoji: fallbackEmoji)
         : LayoutBuilder(
             // The width is read from layout rather than from [size] because the
             // grid does not pass one: the card constrains this through an
@@ -60,8 +70,11 @@ class ProductImage extends StatelessWidget {
                   // a second ago. That re-decode happens on the raster path and
                   // is what drops the frames.
                   cacheWidth: _decodeWidth(context, constraints),
-                  errorBuilder: (_, _, _) =>
-                      _Placeholder(size: size, icon: fallbackIcon),
+                  errorBuilder: (_, _, _) => _Placeholder(
+                    size: size,
+                    icon: fallbackIcon,
+                    emoji: fallbackEmoji,
+                  ),
                   loadingBuilder:
                       (
                         BuildContext context,
@@ -90,14 +103,17 @@ class ProductImage extends StatelessWidget {
 }
 
 class _Placeholder extends StatelessWidget {
-  const _Placeholder({this.size, this.icon});
+  const _Placeholder({this.size, this.icon, this.emoji});
 
   final double? size;
   final IconData? icon;
+  final String? emoji;
 
   @override
   Widget build(BuildContext context) {
     final JackColors colors = context.colors;
+    final String? picture = emoji;
+
     return DecoratedBox(
       decoration: BoxDecoration(
         // A faint wash rather than a flat fill, so a grid of them has some
@@ -113,17 +129,49 @@ class _Placeholder extends StatelessWidget {
         // a glyph sized off a 64px guess is a dot in a 170px tile.
         builder: (BuildContext context, BoxConstraints constraints) {
           final double extent = size ?? constraints.biggest.shortestSide;
+          final double box = extent.isFinite && extent > 0 ? extent : 64;
           return Center(
-            child: Icon(
-              icon ?? Icons.shopping_bag_outlined,
-              color: colors.primary.withValues(alpha: 0.38),
-              size: (extent.isFinite && extent > 0 ? extent : 64) * 0.34,
-            ),
+            child: picture == null
+                ? Icon(
+                    icon ?? Icons.shopping_bag_outlined,
+                    color: colors.primary.withValues(alpha: 0.38),
+                    size: box * 0.34,
+                  )
+                // Not dimmed the way the glyph is. The glyph is tinted down
+                // because it is a stand-in admitting there is no picture; this
+                // one is meant to be looked at.
+                : EmojiGlyph(picture, size: box * 0.42),
           );
         },
       ),
     );
   }
+}
+
+/// One emoji, sized like an icon.
+///
+/// `Text` with a font size is the whole implementation, but two details are
+/// not obvious and both have bitten this screen. `height: 1` removes the font's
+/// line spacing, without which a glyph asked for 40px occupies about 56 and
+/// sits off-centre in its box. And emoji carry their own colour, so no
+/// `TextStyle.color` is set - passing one is silently ignored by the colour
+/// font and only misleads the next reader.
+class EmojiGlyph extends StatelessWidget {
+  const EmojiGlyph(this.emoji, {required this.size, super.key});
+
+  final String emoji;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    emoji,
+    textAlign: TextAlign.center,
+    // Fixed against the OS text-size setting. Everything around this is a box
+    // with a hard dimension - a 68pt tile, a square grid cell - so a customer
+    // on 1.3x scale would get a picture that no longer fits the card it is in.
+    textScaler: TextScaler.noScaling,
+    style: TextStyle(fontSize: size, height: 1),
+  );
 }
 
 class _Skeleton extends StatelessWidget {

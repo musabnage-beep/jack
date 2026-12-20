@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12 took the starting window away from `windowBackground` and gave it
+    to the SplashScreen API, so without this file the launch_background gradient
+    is simply ignored on every modern phone and the system paints its own
+    default - which is white, and is what was actually on screen before this.
+
+    Setting only the background, not an animated icon: the system falls back to
+    the launcher icon's foreground layer, which is the same mark the Flutter
+    splash then picks up at `ظهور الأيقونة`. Naming an icon here would mean a
+    third copy of the mark to keep in step with the other two.
+-->
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/jack_brand</item>
+    </style>
+    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@color/jack_brand</item>
+    </style>
+</resources>

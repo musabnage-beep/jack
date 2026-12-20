@@ -204,15 +204,79 @@ function defaultHours(): Array<{
 
 /* ------------------------------------------------------------------ catalog */
 
+/**
+ * The aisles, each with a photograph of what is on it.
+ *
+ * `photoId` is the same kind of id as a product's - see [photo] - and it is
+ * here for the same reason: the reference pack draws every aisle tile, on the
+ * home strip and on the aisle map, as a *colour photograph of food* on a white
+ * card. With `imageUrl` left null the app fell back to a drawn glyph in a
+ * tinted disc, which is the single most visible way those two screens differed
+ * from the design.
+ *
+ * Chosen to be legible at 68pt, which is the size the home strip draws them:
+ * one subject, bright, and nothing that needs to be read. A supermarket-aisle
+ * photograph is the obvious search result for every one of these queries and
+ * the wrong answer for all of them - at tile size it is grey mush with
+ * somebody else's brands on it.
+ */
 const CATEGORIES = [
-  { slug: 'fresh-produce', nameAr: 'خضار وفواكه', nameEn: 'Fresh Produce', iconName: 'carrot' },
-  { slug: 'dairy-eggs', nameAr: 'ألبان وبيض', nameEn: 'Dairy & Eggs', iconName: 'milk' },
-  { slug: 'bakery', nameAr: 'مخبوزات', nameEn: 'Bakery', iconName: 'bread' },
-  { slug: 'meat-poultry', nameAr: 'لحوم ودواجن', nameEn: 'Meat & Poultry', iconName: 'drumstick' },
-  { slug: 'beverages', nameAr: 'مشروبات', nameEn: 'Beverages', iconName: 'cup' },
-  { slug: 'pantry', nameAr: 'مواد غذائية', nameEn: 'Pantry', iconName: 'basket' },
-  { slug: 'snacks', nameAr: 'وجبات خفيفة', nameEn: 'Snacks', iconName: 'cookie' },
-  { slug: 'household', nameAr: 'منظفات ومستلزمات', nameEn: 'Household', iconName: 'spray' },
+  {
+    slug: 'fresh-produce',
+    nameAr: 'خضار وفواكه',
+    nameEn: 'Fresh Produce',
+    iconName: 'carrot',
+    photoId: '1610348725531-843dff563e2c',
+  },
+  {
+    slug: 'dairy-eggs',
+    nameAr: 'ألبان وبيض',
+    nameEn: 'Dairy & Eggs',
+    iconName: 'milk',
+    photoId: '1550583724-b2692b85b150',
+  },
+  {
+    slug: 'bakery',
+    nameAr: 'مخبوزات',
+    nameEn: 'Bakery',
+    iconName: 'bread',
+    photoId: '1608198093002-ad4e005484ec',
+  },
+  {
+    slug: 'meat-poultry',
+    nameAr: 'لحوم ودواجن',
+    nameEn: 'Meat & Poultry',
+    iconName: 'drumstick',
+    photoId: '1690983320937-ca293f1d1d97',
+  },
+  {
+    slug: 'beverages',
+    nameAr: 'مشروبات',
+    nameEn: 'Beverages',
+    iconName: 'cup',
+    photoId: '1603569283847-aa295f0d016a',
+  },
+  {
+    slug: 'pantry',
+    nameAr: 'مواد غذائية',
+    nameEn: 'Pantry',
+    iconName: 'basket',
+    photoId: '1621956838481-f8f616950454',
+  },
+  {
+    slug: 'snacks',
+    nameAr: 'وجبات خفيفة',
+    nameEn: 'Snacks',
+    iconName: 'cookie',
+    photoId: '1576717585968-8ea8166b89b8',
+  },
+  {
+    slug: 'household',
+    nameAr: 'منظفات ومستلزمات',
+    nameEn: 'Household',
+    iconName: 'spray',
+    photoId: '1563453392212-326f5e854473',
+  },
 ] as const;
 
 type SeedProduct = {
@@ -224,7 +288,51 @@ type SeedProduct = {
   basePrice: number;
   compareAtPrice?: number;
   unit: 'piece' | 'kg' | 'gram' | 'litre' | 'ml' | 'pack' | 'box';
+
+  /**
+   * An Unsplash photo id; see [photo]. Every one of these was looked at before
+   * it was written down, because a search for "sugar" returns latte art and a
+   * desert as readily as it returns sugar.
+   */
+  photoId: string;
 };
+
+/**
+ * A real photograph of the product, sized for a phone.
+ *
+ * These are Unsplash CDN urls rather than objects in a bucket, and that is a
+ * deliberate limit of a *dev seed*: a real shop photographs its own stock and
+ * serves it from its own storage. The moment it does, these rows are replaced
+ * from the admin dashboard with no code change - `Product.images` is a list of
+ * urls either way.
+ *
+ * Until then the alternative was not better photographs, it was none at all,
+ * which is what this catalogue had: `images` was left `[]` for all 24 products,
+ * so every tile in the grid fell through to a drawn placeholder. Unsplash's
+ * licence permits commercial use without attribution and asks that the CDN be
+ * hotlinked rather than the files rehosted.
+ *
+ * Square, and that is the part worth explaining. Every surface that draws one
+ * of these crops to roughly a square - a 1:1 grid cell, a 1.2:1 detail header,
+ * a 56pt cart thumbnail - using `BoxFit.cover`. Given a 3:2 landscape, `cover`
+ * scales until the *height* fills, so a third of the width is thrown away and
+ * the tile is painted from about two thirds of the pixels the app sized its
+ * decode for; it arrives soft. Cropping square at the CDN costs nothing and
+ * makes the width the app computes the honest one.
+ *
+ * `w=800` covers the largest of those surfaces, and `q=70` because the
+ * difference above it is invisible at these sizes and is paid for on a mobile
+ * connection, twenty-four times over on one screen.
+ *
+ * Aisle tiles pass a smaller [width]: the biggest one on screen is the aisle
+ * map's card at about 90pt, so 400 is already better than three times what a
+ * 3x phone can show, and there are eight of them above the fold.
+ */
+const PHOTO_HOST = 'https://images.unsplash.com/';
+
+function photo(id: string, width = 800): string {
+  return `${PHOTO_HOST}photo-${id}?auto=format&fit=crop&w=${width}&h=${width}&q=70`;
+}
 
 const PRODUCTS: SeedProduct[] = [
   {
@@ -235,6 +343,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'fresh-produce',
     basePrice: SAR(6.5),
     unit: 'kg',
+    photoId: '1582284540020-8acbe03f4924',
   },
   {
     sku: 'FP-CUC-1KG',
@@ -244,6 +353,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'fresh-produce',
     basePrice: SAR(5.75),
     unit: 'kg',
+    photoId: '1449300079323-02e209d9d3a6',
   },
   {
     sku: 'FP-BAN-1KG',
@@ -253,6 +363,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'fresh-produce',
     basePrice: SAR(8.25),
     unit: 'kg',
+    photoId: '1603833665858-e61d17a86224',
   },
   {
     sku: 'FP-APL-1KG',
@@ -263,6 +374,7 @@ const PRODUCTS: SeedProduct[] = [
     basePrice: SAR(11.5),
     compareAtPrice: SAR(14),
     unit: 'kg',
+    photoId: '1619546813926-a78fa6372cd2',
   },
   {
     sku: 'FP-POT-2KG',
@@ -272,6 +384,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'fresh-produce',
     basePrice: SAR(9.0),
     unit: 'pack',
+    photoId: '1518977676601-b53f82aba655',
   },
 
   {
@@ -282,6 +395,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'dairy-eggs',
     basePrice: SAR(7.0),
     unit: 'litre',
+    photoId: '1634141510639-d691d86f47be',
   },
   {
     sku: 'DE-LBN-1L',
@@ -291,6 +405,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'dairy-eggs',
     basePrice: SAR(6.5),
     unit: 'litre',
+    photoId: '1733197012835-e99ebf3c914d',
   },
   {
     sku: 'DE-EGG-30',
@@ -301,6 +416,7 @@ const PRODUCTS: SeedProduct[] = [
     basePrice: SAR(21.0),
     compareAtPrice: SAR(24.5),
     unit: 'box',
+    photoId: '1506976785307-8732e854ad03',
   },
   {
     sku: 'DE-CHS-200',
@@ -310,6 +426,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'dairy-eggs',
     basePrice: SAR(12.75),
     unit: 'pack',
+    photoId: '1632200729570-1043effd1b77',
   },
 
   {
@@ -320,6 +437,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'bakery',
     basePrice: SAR(3.0),
     unit: 'piece',
+    photoId: '1574448857443-dc1d7e9c4dad',
   },
   {
     sku: 'BK-CRS-6',
@@ -329,6 +447,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'bakery',
     basePrice: SAR(15.0),
     unit: 'pack',
+    photoId: '1623334044303-241021148842',
   },
 
   {
@@ -338,7 +457,9 @@ const PRODUCTS: SeedProduct[] = [
     nameEn: 'Fresh Chicken',
     categorySlug: 'meat-poultry',
     basePrice: SAR(23.5),
+    compareAtPrice: SAR(27.0),
     unit: 'kg',
+    photoId: '1587593810167-a84920ea0781',
   },
   {
     sku: 'MP-LMB-1KG',
@@ -348,6 +469,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'meat-poultry',
     basePrice: SAR(78.0),
     unit: 'kg',
+    photoId: '1632154023554-c2975e9be348',
   },
 
   {
@@ -358,6 +480,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'beverages',
     basePrice: SAR(14.0),
     unit: 'box',
+    photoId: '1616118132534-381148898bb4',
   },
   {
     sku: 'BV-JCE-1L',
@@ -366,7 +489,9 @@ const PRODUCTS: SeedProduct[] = [
     nameEn: 'Orange Juice',
     categorySlug: 'beverages',
     basePrice: SAR(11.0),
+    compareAtPrice: SAR(13.5),
     unit: 'litre',
+    photoId: '1600271886742-f049cd451bba',
   },
   {
     sku: 'BV-COF-250',
@@ -376,6 +501,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'beverages',
     basePrice: SAR(28.0),
     unit: 'pack',
+    photoId: '1661685249316-a06e692e1cb2',
   },
 
   {
@@ -387,6 +513,7 @@ const PRODUCTS: SeedProduct[] = [
     basePrice: SAR(58.0),
     compareAtPrice: SAR(65.0),
     unit: 'pack',
+    photoId: '1586201375761-83865001e31c',
   },
   {
     sku: 'PN-OIL-1L',
@@ -396,6 +523,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'pantry',
     basePrice: SAR(17.5),
     unit: 'litre',
+    photoId: '1552592074-ea7a91b851b3',
   },
   {
     sku: 'PN-SUG-2KG',
@@ -405,6 +533,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'pantry',
     basePrice: SAR(12.0),
     unit: 'pack',
+    photoId: '1709651808265-977ed7ef78c6',
   },
   {
     sku: 'PN-DTS-1KG',
@@ -414,6 +543,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'pantry',
     basePrice: SAR(39.0),
     unit: 'kg',
+    photoId: '1691657917109-c6e027eac44a',
   },
 
   {
@@ -424,6 +554,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'snacks',
     basePrice: SAR(8.5),
     unit: 'pack',
+    photoId: '1760997707695-f0b5527e5de9',
   },
   {
     sku: 'SN-NUT-500',
@@ -433,6 +564,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'snacks',
     basePrice: SAR(45.0),
     unit: 'pack',
+    photoId: '1767877609689-beff32b9c0ac',
   },
 
   {
@@ -443,6 +575,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'household',
     basePrice: SAR(13.0),
     unit: 'litre',
+    photoId: '1647577746559-c9a28c0d0870',
   },
   {
     sku: 'HH-TIS-6',
@@ -452,6 +585,7 @@ const PRODUCTS: SeedProduct[] = [
     categorySlug: 'household',
     basePrice: SAR(24.0),
     unit: 'pack',
+    photoId: '1607516531499-9e57ef94a9d9',
   },
 ];
 
@@ -513,13 +647,24 @@ async function seedBranches(): Promise<Map<string, string>> {
 async function seedCategories(): Promise<Map<string, string>> {
   const ids = new Map<string, string>();
 
-  for (const [index, category] of CATEGORIES.entries()) {
+  for (const [index, { photoId, ...category }] of CATEGORIES.entries()) {
+    const imageUrl = photo(photoId, 400);
     const record = await prisma.category.upsert({
       where: { slug: category.slug },
-      create: { ...category, sortOrder: index, isActive: true },
+      create: { ...category, imageUrl, sortOrder: index, isActive: true },
       update: { nameAr: category.nameAr, nameEn: category.nameEn, sortOrder: index },
     });
     ids.set(category.slug, record.id);
+
+    // Backfilled rather than overwritten, for the same reason a product's
+    // photograph is: the merchant replaces this one from the admin dashboard
+    // and re-seeding a dev database should not throw their upload away. So it
+    // fills an empty column, and corrects a url the seed itself wrote, and
+    // leaves anything else alone.
+    const ours = record.imageUrl === null || record.imageUrl.startsWith(PHOTO_HOST);
+    if (ours && record.imageUrl !== imageUrl) {
+      await prisma.category.update({ where: { id: record.id }, data: { imageUrl } });
+    }
   }
 
   console.log(`[seed] categories: ${CATEGORIES.length}`);
@@ -545,6 +690,7 @@ async function seedProducts(
         basePrice: product.basePrice,
         compareAtPrice: product.compareAtPrice ?? null,
         unit: product.unit,
+        images: [photo(product.photoId)],
         sortOrder: productIndex,
         isActive: true,
       },
@@ -558,6 +704,17 @@ async function seedProducts(
         sortOrder: productIndex,
       },
     });
+
+    // Images are the one field this does not simply overwrite. Names and prices
+    // are seed data and are meant to snap back on every run; a photograph is
+    // the field a merchant replaces from the admin dashboard, and re-seeding a
+    // dev database should not throw their upload away. So it fills an empty
+    // list, and corrects a url it wrote itself, and otherwise leaves it alone.
+    const wanted = photo(product.photoId);
+    const ours = record.images.every((url) => url.startsWith(PHOTO_HOST));
+    if (ours && !(record.images.length === 1 && record.images[0] === wanted)) {
+      await prisma.product.update({ where: { id: record.id }, data: { images: [wanted] } });
+    }
 
     for (const [branchIndex, branch] of BRANCHES.entries()) {
       const branchId = branchIds.get(branch.code);

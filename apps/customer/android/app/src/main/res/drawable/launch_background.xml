@@ -1,12 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Modify this file to customize your launch splash screen -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@android:color/white" />
+<!--
+    What Android paints before Flutter has drawn anything - frame 1 of the
+    storyboard, `فتح التطبيق`, which is a purple screen and nothing else.
 
-    <!-- You can insert your own image assets here -->
-    <!-- <item>
-        <bitmap
-            android:gravity="center"
-            android:src="@mipmap/launch_image" />
-    </item> -->
+    It used to be `@android:color/white`, which made the real first frame of the
+    app a white flash. The board has no white in it at all, and a white screen
+    handing over to a purple one is the jump the launch was reported for.
+
+    The ramp is the same two stops as ic_launcher_background.xml and
+    Palette.brandGradient* in lib/theme/tokens.dart, so the icon, this screen
+    and the Flutter splash behind it are one continuous purple.
+
+    `drawable-v21/` carries a copy for the same reason the Flutter template
+    does: the two are selected by API level, not merged.
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#FF6630C6"
+                android:endColor="#FF552EB2"
+                android:type="linear" />
+        </shape>
+    </item>
 </layer-list>

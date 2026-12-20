@@ -17,9 +17,8 @@ class AppShell extends StatelessWidget {
 
   final StatefulNavigationShell navigationShell;
 
-  /// Which destination is drawn as the raised circle. It is the middle of five
-  /// so that the circle lands on the bar's centre line; naming it keeps the
-  /// three places that depend on that from disagreeing.
+  /// The cart's slot. It is the only destination that carries a count, so the
+  /// badge has to know which one it is.
   static const int cartIndex = 2;
 
   /// Tapping the tab you are already on pops that branch to its root, which is
@@ -62,20 +61,30 @@ const List<_Destination> _destinations = <_Destination>[
     Icons.shopping_cart_outlined,
     Icons.shopping_cart_rounded,
   ),
+  // A bag, not a receipt. The reference draws the fourth tab as the same tote
+  // the brand mark is built from, which is also what the customer is tracking -
+  // the shopping, not the paperwork about it.
   _Destination(
     'طلباتي',
-    Icons.receipt_long_outlined,
-    Icons.receipt_long_rounded,
+    Icons.shopping_bag_outlined,
+    Icons.shopping_bag_rounded,
   ),
   _Destination('حسابي', Icons.person_outline_rounded, Icons.person_rounded),
 ];
 
-/// The bar: four flat tabs with the cart lifted out of the row into a circle.
+/// The bar: five tabs on one baseline, the selected one in purple.
 ///
-/// Hand-built rather than a Material [NavigationBar] because that widget lays
-/// every destination out on one baseline and offers no seam for a taller one.
-/// The circle is drawn in a [Stack] that overhangs the bar's top edge by half
-/// its own height, which is also why the whole widget is taller than the bar.
+/// The cart used to be lifted out of the row into a raised purple circle. The
+/// reference pack has no such circle - it draws five equal destinations and
+/// colours the current one - and the circle was costing more than it looked
+/// like it was. It ate its own slot, so the bar was five columns with a hole in
+/// the middle; it had no label where the other four did; and being the single
+/// most prominent object on every screen in the app, it advertised the basket
+/// above the shop.
+///
+/// Still hand-built rather than a Material [NavigationBar]: that widget draws a
+/// pill behind the selected icon and gives no seam to remove it, and the pill
+/// is the other thing the reference does not have.
 class JackNavBar extends StatelessWidget {
   const JackNavBar({
     required this.currentIndex,
@@ -85,7 +94,6 @@ class JackNavBar extends StatelessWidget {
   });
 
   static const double barHeight = 64;
-  static const double cartDiameter = 56;
 
   final int currentIndex;
   final int cartCount;
@@ -95,106 +103,43 @@ class JackNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final JackColors colors = context.colors;
     final double bottomInset = MediaQuery.viewPaddingOf(context).bottom;
-    const double overhang = cartDiameter / 2;
 
-    return SizedBox(
-      height: barHeight + overhang + bottomInset,
-      child: Stack(
-        // The circle is deliberately painted outside this box.
-        clipBehavior: Clip.none,
-        children: <Widget>[
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: barHeight + bottomInset,
-            child: Container(
-              padding: EdgeInsets.only(bottom: bottomInset),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                border: Border(top: BorderSide(color: colors.border)),
-              ),
-              child: Row(
-                children: <Widget>[
-                  for (int i = 0; i < _destinations.length; i++)
-                    Expanded(
-                      // The cart's slot is left empty here and filled by the
-                      // circle above, so the other four still divide the bar
-                      // into equal fifths and stay where the eye expects them.
-                      child: i == AppShell.cartIndex
-                          ? const SizedBox.shrink()
-                          : _FlatTab(
-                              destination: _destinations[i],
-                              selected: i == currentIndex,
-                              onTap: () => onTap(i),
-                            ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: cartDiameter,
-            child: Center(
-              child: _CartButton(
-                destination: _destinations[AppShell.cartIndex],
-                selected: currentIndex == AppShell.cartIndex,
-                count: cartCount,
-                onTap: () => onTap(AppShell.cartIndex),
-              ),
-            ),
+    return Container(
+      height: barHeight + bottomInset,
+      padding: EdgeInsets.only(bottom: bottomInset),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        // No hairline. The reference separates the bar from the page with a
+        // soft lift rather than a rule, and on this page tint a 1px border is
+        // the heaviest horizontal line on the screen.
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: colors.overlay.withValues(alpha: 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _FlatTab extends StatelessWidget {
-  const _FlatTab({
-    required this.destination,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final _Destination destination;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final JackColors colors = context.colors;
-    final Color ink = selected ? colors.primary : colors.textTertiary;
-
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: destination.label,
-      excludeSemantics: true,
-      child: InkResponse(
-        onTap: onTap,
-        radius: 40,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+      // Laid out left-to-right even though the app is RTL, because that is the
+      // order every screen of the reference draws: الرئيسية at the far left and
+      // حسابي at the far right. The labels inside each tab are still Arabic and
+      // still shape right-to-left; only the order of the five slots is pinned.
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
           children: <Widget>[
-            Icon(
-              selected ? destination.selectedIcon : destination.icon,
-              size: 24,
-              color: ink,
-            ),
-            const SizedBox(height: Space.xs),
-            Text(
-              destination.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: ink,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            for (int i = 0; i < _destinations.length; i++)
+              Expanded(
+                child: _Tab(
+                  destination: _destinations[i],
+                  selected: i == currentIndex,
+                  // Only the cart carries one. A count on "طلباتي" would be a
+                  // number nobody can act on; a count on the basket is the one
+                  // figure a shopper keeps glancing back at.
+                  count: i == AppShell.cartIndex ? cartCount : 0,
+                  onTap: () => onTap(i),
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -202,18 +147,8 @@ class _FlatTab extends StatelessWidget {
   }
 }
 
-/// The cart, raised out of the row.
-///
-/// It carries the only badge in the bar. A count on "طلباتي" would be a number
-/// nobody can act on; a count on the cart is the one figure a shopper keeps
-/// glancing back at.
-///
-/// There is no label under it - the reference design has none, and the circle
-/// is already the only shape of its kind on the screen. The word is spoken
-/// instead: the semantics label names the tab and reads the count out, which is
-/// more than the printed version would have given anyone.
-class _CartButton extends StatelessWidget {
-  const _CartButton({
+class _Tab extends StatelessWidget {
+  const _Tab({
     required this.destination,
     required this.selected,
     required this.count,
@@ -228,49 +163,44 @@ class _CartButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final JackColors colors = context.colors;
+    final Color ink = selected ? colors.primary : colors.textTertiary;
+    final Widget icon = Icon(
+      selected ? destination.selectedIcon : destination.icon,
+      size: 24,
+      color: ink,
+    );
 
     return Semantics(
       button: true,
       selected: selected,
-      label: count > 0
-          ? '${destination.label}، $count'
-          : '${destination.label}، فارغة',
+      label: count > 0 ? '${destination.label}، $count' : destination.label,
       excludeSemantics: true,
-      child: Material(
-        color: colors.primary,
-        shape: CircleBorder(
-          // A ring in the *bar's* colour, so the circle reads as sitting on top
-          // of the bar rather than punched through it. Not the page colour: the
-          // page is a soft tint and the bar is white, and the half of the circle
-          // that matters for this illusion is the half over the bar.
-          side: BorderSide(color: colors.surface, width: 4),
-        ),
-        elevation: 6,
-        shadowColor: colors.primary.withValues(alpha: 0.5),
-        child: InkWell(
-          onTap: onTap,
-          customBorder: const CircleBorder(),
-          child: SizedBox.square(
-            dimension: JackNavBar.cartDiameter,
-            child: Center(
-              child: count > 0
-                  ? Badge.count(
-                      count: count,
-                      backgroundColor: colors.error,
-                      textColor: colors.onError,
-                      child: Icon(
-                        destination.selectedIcon,
-                        size: 26,
-                        color: colors.onPrimary,
-                      ),
-                    )
-                  : Icon(
-                      destination.selectedIcon,
-                      size: 26,
-                      color: colors.onPrimary,
-                    ),
+      child: InkResponse(
+        onTap: onTap,
+        radius: 40,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            if (count > 0)
+              Badge.count(
+                count: count,
+                backgroundColor: colors.error,
+                textColor: colors.onError,
+                child: icon,
+              )
+            else
+              icon,
+            const SizedBox(height: Space.xs),
+            Text(
+              destination.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: ink,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );

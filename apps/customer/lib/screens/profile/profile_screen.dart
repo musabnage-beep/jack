@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -14,7 +15,6 @@ import '../../state/branch_controller.dart';
 import '../../state/session_controller.dart';
 import '../../theme/colors.dart';
 import '../../theme/tokens.dart';
-import '../../ui/brand_chrome.dart';
 
 /// The account, and the two settings that change what the rest of the app does.
 ///
@@ -149,89 +149,128 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final JackColors colors = context.colors;
 
-    return Scaffold(
-      appBar: const BrandAppBar(title: Text('حسابي')),
-      body: ListView(
-        padding: EdgeInsets.zero,
-        children: <Widget>[
-          _Identity(customer: customer),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              kScreenPadding,
-              Space.lg,
-              kScreenPadding,
-              Space.xl3,
-            ),
-            child: Column(
-              children: <Widget>[
-                _Tile(
-                  icon: Icons.storefront_outlined,
-                  title: 'الفرع',
-                  subtitle: branch?.name.ar ?? 'لم يتم الاختيار',
-                  onTap: () => context.push('/branches'),
-                ),
-                _Tile(
-                  icon: Icons.location_on_outlined,
-                  title: 'عناويني',
-                  subtitle: 'عناوين التوصيل المحفوظة',
-                  onTap: () => context.push('/addresses'),
-                ),
-                _Tile(
-                  icon: Icons.receipt_long_outlined,
-                  title: 'طلباتي',
-                  subtitle: 'سجل الطلبات والفواتير',
-                  onTap: () => context.go('/orders'),
-                ),
-                _Tile(
-                  icon: Icons.privacy_tip_outlined,
-                  title: 'سياسة الخصوصية',
-                  subtitle: 'ما نجمعه، ولماذا، وكم نحتفظ به',
-                  onTap: () => unawaited(_openPrivacyPolicy(context)),
-                ),
-                if (branch != null) ...<Widget>[
-                  const SizedBox(height: Space.xl),
-                  _BranchFacts(branch: branch),
-                ],
-                const SizedBox(height: Space.xl),
-                OutlinedButton.icon(
-                  onPressed: _deleting
-                      ? null
-                      : () => unawaited(_confirmSignOut(context)),
-                  icon: const Icon(Icons.logout_rounded, size: 18),
-                  label: const Text('تسجيل الخروج'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: colors.error,
-                    minimumSize: const Size.fromHeight(ControlHeight.md),
+    // No app bar. The reference draws this screen as a purple field running up
+    // behind the status bar with a white sheet pulled over its lower half -
+    // there is no title row at all, and the tab bar underneath already says
+    // which screen this is. A [BrandAppBar] here produced a purple strip, a
+    // purple identity block and a seam between them that no amount of matching
+    // the two fills would hide.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: colors.primary,
+        body: Column(
+          children: <Widget>[
+            _Identity(customer: customer),
+            Expanded(
+              child: Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(Radii.xl2),
                   ),
                 ),
-                const SizedBox(height: Space.sm),
-                // A plain text button, under sign-out and without a border, so
-                // it is reachable in two taps as the store guideline requires
-                // but is not the thing a thumb finds by accident.
-                TextButton(
-                  onPressed: _deleting
-                      ? null
-                      : () => unawaited(_confirmDeleteAccount(context)),
-                  style: TextButton.styleFrom(
-                    foregroundColor: colors.textSecondary,
-                    minimumSize: const Size.fromHeight(ControlHeight.md),
+                clipBehavior: Clip.antiAlias,
+                child: ListView(
+                  padding: const EdgeInsets.only(
+                    top: Space.sm,
+                    bottom: Space.xl3,
                   ),
-                  child: Text(_deleting ? 'جارٍ الحذف…' : 'حذف الحساب'),
+                  children: <Widget>[
+                    _Tile(
+                      icon: Icons.storefront_outlined,
+                      title: 'الفرع',
+                      // The one row that keeps a value beside it. Which store
+                      // is answering changes every price in the app, and a row
+                      // that only says "الفرع" makes the customer open it to
+                      // find out whether it is the one they wanted.
+                      value: branch?.name.ar ?? 'لم يتم الاختيار',
+                      onTap: () => context.push('/branches'),
+                    ),
+                    _Tile(
+                      icon: Icons.location_on_outlined,
+                      title: 'عناويني',
+                      onTap: () => context.push('/addresses'),
+                    ),
+                    _Tile(
+                      icon: Icons.shopping_bag_outlined,
+                      title: 'طلباتي',
+                      onTap: () => context.go('/orders'),
+                    ),
+                    _Tile(
+                      icon: Icons.privacy_tip_outlined,
+                      title: 'سياسة الخصوصية',
+                      onTap: () => unawaited(_openPrivacyPolicy(context)),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        kScreenPadding,
+                        Space.xl,
+                        kScreenPadding,
+                        0,
+                      ),
+                      child: Column(
+                        children: <Widget>[
+                          if (branch != null) ...<Widget>[
+                            _BranchFacts(branch: branch),
+                            const SizedBox(height: Space.xl),
+                          ],
+                          OutlinedButton.icon(
+                            onPressed: _deleting
+                                ? null
+                                : () => unawaited(_confirmSignOut(context)),
+                            icon: const Icon(Icons.logout_rounded, size: 18),
+                            label: const Text('تسجيل الخروج'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: colors.error,
+                              minimumSize: const Size.fromHeight(
+                                ControlHeight.md,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: Space.sm),
+                          // A plain text button, under sign-out and without a
+                          // border, so it is reachable in two taps as the store
+                          // guideline requires but is not the thing a thumb
+                          // finds by accident.
+                          TextButton(
+                            onPressed: _deleting
+                                ? null
+                                : () =>
+                                      unawaited(_confirmDeleteAccount(context)),
+                            style: TextButton.styleFrom(
+                              foregroundColor: colors.textSecondary,
+                              minimumSize: const Size.fromHeight(
+                                ControlHeight.md,
+                              ),
+                            ),
+                            child: Text(
+                              _deleting ? 'جارٍ الحذف…' : 'حذف الحساب',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-/// Who is signed in, on the brand banner the reference design puts at the top
-/// of this screen.
+/// Who is signed in, on the purple field the reference puts at the top of this
+/// screen.
 ///
-/// It runs straight out of the app bar with no gap and no rounding, so the two
-/// read as one purple header rather than a bar with a card stuck under it.
+/// Flat, not a gradient: this is the one block of brand colour that fills a
+/// third of a screen, and at that size the ramp the app bar uses reads as a
+/// printing fault. It paints its own status-bar inset rather than sitting under
+/// a [SafeArea], because the colour has to run to the top of the glass - a
+/// white strip above a purple header is the exact seam this screen had.
 class _Identity extends StatelessWidget {
   const _Identity({required this.customer});
 
@@ -246,89 +285,152 @@ class _Identity extends StatelessWidget {
     return Container(
       width: double.infinity,
       color: colors.primary,
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         kScreenPadding,
-        0,
+        MediaQuery.viewPaddingOf(context).top + Space.xl2,
         kScreenPadding,
         Space.xl2,
       ),
-      child: Row(
-        children: <Widget>[
-          CircleAvatar(
-            radius: 32,
-            backgroundColor: colors.onPrimary,
-            child: Text(
-              person == null || person.firstName.isEmpty
-                  ? '؟'
-                  : person.firstName.characters.first,
-              style: text.headlineSmall?.copyWith(color: colors.primary),
+      // Avatar at the left, identity to its right - the same left-to-right
+      // chrome the location bar and the tab bar are pinned to, and what every
+      // reference screen draws.
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          children: <Widget>[
+            CircleAvatar(
+              radius: 30,
+              backgroundColor: colors.onPrimary,
+              child: Text(
+                person == null || person.firstName.isEmpty
+                    ? '؟'
+                    : person.firstName.characters.first,
+                style: text.headlineSmall?.copyWith(color: colors.primary),
+              ),
             ),
-          ),
-          const SizedBox(width: Space.lg),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  person?.fullName.isNotEmpty ?? false
-                      ? person!.fullName
-                      : 'عميل جاك',
-                  style: text.titleMedium?.copyWith(color: colors.onPrimary),
-                ),
-                const SizedBox(height: Space.xxs),
-                // Latin digits in an Arabic paragraph get reordered by the
-                // bidi algorithm unless the run is pinned, which turns
-                // +966501234567 into nonsense.
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Text(
+            const SizedBox(width: Space.lg),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    person?.fullName.isNotEmpty ?? false
+                        ? person!.fullName
+                        : 'عميل جاك',
+                    style: text.titleMedium?.copyWith(color: colors.onPrimary),
+                    textDirection: TextDirection.rtl,
+                  ),
+                  const SizedBox(height: Space.xxs),
+                  // Latin digits in an Arabic paragraph get reordered by the
+                  // bidi algorithm unless the run is pinned, which turns
+                  // +966501234567 into nonsense.
+                  Text(
                     person?.phone ?? '',
-                    style: text.bodySmall?.copyWith(
+                    style: text.bodyMedium?.copyWith(
                       color: colors.onPrimary.withValues(alpha: 0.85),
                     ),
                     textAlign: TextAlign.left,
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
+/// One row of the account list: outline glyph, label, chevron.
+///
+/// No tinted square behind the icon and no second line under the label. The
+/// reference's list is seven identical single-line rows separated by hairlines,
+/// and the version this replaced - a 40pt lilac chip and a sentence of
+/// explanation on every row - was three times the height for the same four
+/// destinations.
 class _Tile extends StatelessWidget {
   const _Tile({
     required this.icon,
     required this.title,
-    required this.subtitle,
     required this.onTap,
+    this.value,
   });
 
   final IconData icon;
   final String title;
-  final String subtitle;
+
+  /// Optional, and only the branch row uses it. Printed quietly at the end of
+  /// the row rather than under the label, so the row stays one line tall.
+  final String? value;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final JackColors colors = context.colors;
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: colors.primarySurface,
-          borderRadius: BorderRadius.circular(Radii.md),
+    final String? trailing = value;
+
+    return Semantics(
+      button: true,
+      label: trailing == null ? title : '$title، $trailing',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Padding(
+            // Space.md, not Space.lg: with a 24pt line of `bodyLarge` inside,
+            // 16 either side builds a 56pt row, and seven of those make a list
+            // that scrolls where the reference's fits on one screen.
+            padding: const EdgeInsets.symmetric(
+              horizontal: kScreenPadding,
+              vertical: Space.md,
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(icon, size: 22, color: colors.textPrimary),
+                const SizedBox(width: Space.lg),
+                Text(
+                  title,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                  textDirection: TextDirection.rtl,
+                ),
+                // One flexible child between the label and the chevron, not a
+                // [Spacer] *and* a [Flexible]. Two flex children split the free
+                // space half each, and a loose [Flexible] that then uses less
+                // than its half leaves the remainder at the end of the row -
+                // which pushed this row's chevron a finger's width in from the
+                // edge every other row's chevron lines up on.
+                if (trailing == null)
+                  const Spacer()
+                else
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        left: Space.lg,
+                        right: Space.sm,
+                      ),
+                      child: Text(
+                        trailing,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                        textDirection: TextDirection.rtl,
+                        textAlign: TextAlign.right,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 22,
+                  color: colors.textTertiary,
+                ),
+              ],
+            ),
+          ),
         ),
-        child: Icon(icon, size: 20, color: colors.primary),
       ),
-      title: Text(title),
-      subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: Icon(Icons.chevron_left_rounded, color: colors.textTertiary),
-      onTap: onTap,
     );
   }
 }

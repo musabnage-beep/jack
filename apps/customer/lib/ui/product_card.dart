@@ -7,6 +7,7 @@ import '../models/catalog.dart';
 import '../models/enums.dart';
 import '../theme/colors.dart';
 import '../theme/tokens.dart';
+import 'category_art.dart';
 import 'price_text.dart';
 import 'product_image.dart';
 
@@ -23,6 +24,7 @@ class ProductCard extends StatelessWidget {
     required this.onTap,
     required this.onAdd,
     super.key,
+    this.art,
     this.quantityInCart = 0,
     this.busy = false,
   });
@@ -31,6 +33,16 @@ class ProductCard extends StatelessWidget {
   final AppLocale locale;
   final VoidCallback onTap;
   final VoidCallback onAdd;
+
+  /// The art of the aisle this product sits in, used when it has no photograph
+  /// - which, in this catalogue, is all of them.
+  ///
+  /// Passed in rather than looked up here, because the mapping from a product's
+  /// `categoryId` to a category lives in `CatalogController` and a card has no
+  /// business reaching for a controller. Null is allowed and degrades to the
+  /// generic bag: the cart and the order screens show products whose category
+  /// was never fetched.
+  final CategoryArt? art;
 
   /// How many are already in the basket, so the button can say so instead of
   /// pretending each tap is the first.
@@ -55,11 +67,12 @@ class ProductCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: Radii.cardRadius,
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: Radii.cardRadius,
-            border: Border.all(color: colors.border),
-          ),
+        // No outline. The reference pack's cards are white rectangles lifted
+        // off the page by a shadow and nothing else; a hairline *and* a shadow
+        // are two statements of the same edge, and across a field of a dozen
+        // cards the second one reads as a wireframe.
+        child: ClipRRect(
+          borderRadius: Radii.cardRadius,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -73,6 +86,8 @@ class ProductCard extends StatelessWidget {
                       borderRadius: const BorderRadius.vertical(
                         top: Radius.circular(Radii.lg),
                       ),
+                      fallbackIcon: art?.icon,
+                      fallbackEmoji: art?.emoji,
                     ),
                     if (!available)
                       DecoratedBox(
@@ -91,51 +106,90 @@ class ProductCard extends StatelessWidget {
                           ),
                         ),
                       ),
+                    // The badge sits in the corner the reading eye leaves last -
+                    // the end of the first line - which in an RTL layout is the
+                    // top left. It is where every reference crop puts it, and
+                    // it keeps the badge off the product name's side.
                     if (product.isDiscounted && available)
                       PositionedDirectional(
                         top: Space.sm,
-                        start: Space.sm,
+                        end: Space.sm,
                         child: DiscountBadge(product.discountBasisPoints),
                       ),
+                    // On the picture, in the corner opposite the badge.
+                    //
+                    // The reference's card is a photograph over a centred name
+                    // over a centred price and nothing else - there is no add
+                    // control on it at all. Deleting ours is not an option:
+                    // adding to the basket from a shelf is a capability the app
+                    // has and a redesign is not allowed to remove it. Putting
+                    // it on the image is the arrangement that leaves the text
+                    // block exactly as the reference draws it while keeping the
+                    // button a thumb can reach.
+                    PositionedDirectional(
+                      bottom: Space.sm,
+                      start: Space.sm,
+                      child: _AddButton(
+                        enabled: available,
+                        busy: busy,
+                        quantity: quantityInCart,
+                        onPressed: onAdd,
+                      ),
+                    ),
                   ],
                 ),
               ),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.all(Space.md),
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.sm,
+                    Space.md,
+                    Space.sm,
+                    Space.md,
+                  ),
+                  // Centred, which is what the reference draws and what the
+                  // left-aligned block this replaced did not. With the button
+                  // off the text block there is nothing left to align against,
+                  // and a centred name under a centred photograph is the whole
+                  // card reading as one object.
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: <Widget>[
                       Text(
                         product.name.resolve(locale),
                         style: text.bodyMedium,
+                        textAlign: TextAlign.center,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
                       const Spacer(),
+                      // Side by side rather than stacked. The reference prints
+                      // one price line, so the struck-through original cannot
+                      // have a line of its own without making this card a line
+                      // taller than every undiscounted one beside it.
                       Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                if (product.isDiscounted)
-                                  ComparePriceText(product.compareAtPrice!),
-                                PriceText(
-                                  product.price,
-                                  style: text.titleSmall,
-                                  color: colors.primary,
-                                ),
-                              ],
+                          Flexible(
+                            child: PriceText(
+                              product.price,
+                              style: text.titleSmall,
+                              // Dark, not purple. Purple is the brand's and it
+                              // is already on the badge above; the reference
+                              // sets the price in the body ink and lets its
+                              // weight carry it.
+                              color: colors.textPrimary,
                             ),
                           ),
-                          _AddButton(
-                            enabled: available,
-                            busy: busy,
-                            quantity: quantityInCart,
-                            onPressed: onAdd,
-                          ),
+                          if (product.isDiscounted) ...<Widget>[
+                            const SizedBox(width: Space.xs),
+                            Flexible(
+                              child: ComparePriceText(product.compareAtPrice!),
+                            ),
+                          ],
                         ],
                       ),
                     ],
@@ -163,35 +217,47 @@ class _AddButton extends StatelessWidget {
   final int quantity;
   final VoidCallback onPressed;
 
+  /// Under the 48 the touch-target rule asks for, deliberately: the button is
+  /// over the product's photograph and a 48pt disc covers a quarter of a card
+  /// in a two-column grid. The whole card is the other way to reach this
+  /// product, and the one it opens has a full-width add button.
+  static const double _diameter = 36;
+
   @override
   Widget build(BuildContext context) {
     final JackColors colors = context.colors;
     final bool active = enabled && !busy;
     final bool inCart = quantity > 0;
 
+    // Sits on the photograph now, so it is filled rather than tinted and it
+    // carries a shadow: a pale lilac chip is legible on white and invisible on
+    // a picture of a lemon.
     return Semantics(
       button: true,
       enabled: active,
       label: inCart ? 'في السلة: $quantity' : 'أضف إلى السلة',
       child: SizedBox(
-        height: kMinTouchTarget - 8,
+        height: _diameter,
         child: Material(
-          color: active
-              ? (inCart ? colors.primary : colors.primarySurface)
-              : colors.surfaceMuted,
-          borderRadius: BorderRadius.circular(Radii.md),
+          color: active ? colors.primary : colors.surfaceMuted,
+          shape: const StadiumBorder(),
+          elevation: 2,
+          shadowColor: colors.overlay.withValues(alpha: 0.45),
           child: InkWell(
             onTap: active ? onPressed : null,
-            borderRadius: BorderRadius.circular(Radii.md),
+            customBorder: const StadiumBorder(),
             child: Padding(
               padding: EdgeInsets.symmetric(
-                horizontal: inCart ? Space.sm : Space.md,
+                horizontal: inCart ? Space.sm : Space.xs,
               ),
               child: Center(
                 child: busy
-                    ? const SizedBox.square(
+                    ? SizedBox.square(
                         dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colors.onPrimary,
+                        ),
                       )
                     : Row(
                         mainAxisSize: MainAxisSize.min,
@@ -199,11 +265,9 @@ class _AddButton extends StatelessWidget {
                           Icon(
                             Icons.add_rounded,
                             size: 20,
-                            color: !active
-                                ? colors.textDisabled
-                                : inCart
+                            color: active
                                 ? colors.onPrimary
-                                : colors.primary,
+                                : colors.textDisabled,
                           ),
                           if (inCart) ...<Widget>[
                             const SizedBox(width: Space.xxs),
@@ -235,15 +299,19 @@ class _AddButton extends StatelessWidget {
 /// text on a device.
 ///
 /// Budget, at the default text scale: `Space.md` padding top and bottom, two
-/// lines of `bodyMedium` for the name (it is `maxLines: 2`), and the price
-/// column - a struck-through `bodySmall` over a `titleSmall` - which is taller
-/// than the 40px add button beside it. Measured on device rather than summed
-/// from the tokens, because the Arabic face's line box is a few px looser than
-/// `fontSize * height` predicts.
+/// lines of `bodyMedium` for the name (it is `maxLines: 2`), and one price line
+/// of `titleSmall`. Measured on device rather than summed from the tokens,
+/// because the Arabic face's line box is a few px looser than `fontSize *
+/// height` predicts.
+///
+/// It was 124 while the add button shared this block with the price. The button
+/// is on the photograph now and the struck-through original sits beside the
+/// price rather than above it, so two rows came out of the budget and one went
+/// back in.
 ///
 /// A name that fits on one line just leaves more room for the `Spacer`, which
 /// is what it is there for.
-const double kProductCardTextExtent = 124;
+const double kProductCardTextExtent = 102;
 
 /// The grid every product listing uses, so a card is the same size on the home
 /// screen, in a category and in a search result.

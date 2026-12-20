@@ -152,6 +152,46 @@ void main() {
     expect(find.byIcon(Icons.shopping_bag_outlined), findsNothing);
   });
 
+  testWidgets('a picture is preferred to a glyph when both are offered', (
+    WidgetTester tester,
+  ) async {
+    await pump(
+      tester,
+      const SizedBox(
+        width: 170,
+        height: 170,
+        child: ProductImage(
+          url: null,
+          fallbackIcon: Icons.eco_rounded,
+          fallbackEmoji: '🥕',
+        ),
+      ),
+    );
+
+    expect(find.text('🥕'), findsOneWidget);
+    expect(find.byIcon(Icons.eco_rounded), findsNothing);
+  });
+
+  testWidgets('the picture is not scaled by the OS text-size setting', (
+    WidgetTester tester,
+  ) async {
+    // Everything that holds one of these is a box with a hard dimension, so a
+    // customer on 1.3x would otherwise get a carrot too big for its card.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: const Scaffold(
+            body: Center(child: EmojiGlyph('🥕', size: 20)),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.getSize(find.text('🥕')).height, 20);
+  });
+
   testWidgets('an empty url is the same thing as no url', (
     WidgetTester tester,
   ) async {

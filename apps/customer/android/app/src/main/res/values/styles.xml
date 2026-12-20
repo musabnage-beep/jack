@@ -12,7 +12,11 @@
          running.
 
          This Theme is only used starting with V2 of Flutter's Android embedding. -->
+    <!-- Brand purple rather than ?android:colorBackground. This is what shows
+         in the gap between the starting window going away and Flutter's first
+         frame arriving; white there is the flash the launch was reported for,
+         and every screen the app draws is opaque, so nothing else can see it. -->
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowBackground">?android:colorBackground</item>
+        <item name="android:windowBackground">@color/jack_brand</item>
     </style>
 </resources>

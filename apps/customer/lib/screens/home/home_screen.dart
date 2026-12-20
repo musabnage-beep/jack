@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -19,6 +20,7 @@ import '../../theme/tokens.dart';
 import '../../ui/brand_chrome.dart';
 import '../../ui/category_art.dart';
 import '../../ui/product_card.dart';
+import '../../ui/product_image.dart';
 import '../../ui/state_views.dart';
 import '../../ui/status_badge.dart';
 import '../catalog/product_grid.dart';
@@ -78,8 +80,27 @@ class _HomeScreenState extends State<HomeScreen> {
     final Branch? branch = branches.selected;
 
     return Scaffold(
-      appBar: BrandAppBar(
-        title: _BranchTitle(branch: branch),
+      appBar: JackLocationBar(
+        label: branch?.name.ar ?? 'اختر الفرع',
+        onTap: () => context.push('/branches'),
+        // `isOpenNow` only arrives on the branch *detail* response, so it is
+        // null until [BranchController.refreshSelected] has run. Null renders
+        // as nothing rather than as "closed" - guessing wrong in that direction
+        // tells a customer the shop is shut when it is not.
+        actions: branch?.isOpenNow == false
+            ? const <Widget>[
+                Padding(
+                  padding: EdgeInsets.only(left: kScreenPadding),
+                  child: Center(
+                    child: InfoPill(
+                      text: 'مغلق الآن',
+                      tone: PillTone.warning,
+                      icon: Icons.schedule_rounded,
+                    ),
+                  ),
+                ),
+              ]
+            : null,
         bottom: const _SearchField(),
       ),
       body: SafeArea(
@@ -105,64 +126,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// The branch button in the app bar: which store, and whether it is open.
-///
-/// `isOpenNow` only arrives on the branch *detail* response, so it is null until
-/// [BranchController.refreshSelected] has run. Null renders as nothing rather
-/// than as "closed" - guessing wrong in that direction tells a customer the shop
-/// is shut when it is not.
-class _BranchTitle extends StatelessWidget {
-  const _BranchTitle({required this.branch});
-
-  final Branch? branch;
-
-  @override
-  Widget build(BuildContext context) {
-    final JackColors colors = context.colors;
-    final TextTheme text = Theme.of(context).textTheme;
-    final Branch? current = branch;
-
-    return InkWell(
-      onTap: () => context.push('/branches'),
-      borderRadius: BorderRadius.circular(Radii.md),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: Space.xs),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            // On the purple header every part of this control is white: a
-            // primary-coloured pin would be purple on purple.
-            Icon(Icons.location_on_rounded, size: 20, color: colors.onPrimary),
-            const SizedBox(width: Space.xs),
-            Flexible(
-              child: Text(
-                current?.name.ar ?? 'اختر الفرع',
-                style: text.titleSmall?.copyWith(color: colors.onPrimary),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            Icon(
-              Icons.expand_more_rounded,
-              size: 20,
-              color: colors.onPrimary.withValues(alpha: 0.85),
-            ),
-            if (current?.isOpenNow == false) ...<Widget>[
-              const SizedBox(width: Space.sm),
-              const InfoPill(
-                text: 'مغلق الآن',
-                tone: PillTone.warning,
-                icon: Icons.schedule_rounded,
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Everything above the "all products" grid: search, categories, offers.
+/// Everything above the "all products" grid, in the order the reference pack
+/// stacks it: the promotion, the aisles, the offers shelf.
 class _HomeHeader extends StatelessWidget {
   const _HomeHeader();
 
@@ -171,6 +136,7 @@ class _HomeHeader extends StatelessWidget {
     return const Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        _PromoBanner(),
         _CategoryStrip(),
         _OffersSection(),
         Padding(
@@ -190,22 +156,25 @@ class _HomeHeader extends StatelessWidget {
   }
 }
 
-/// The search box, sitting on the purple header.
+/// The search box, under the location row.
 ///
 /// Not a real [TextField]. Typing happens on the search screen, which owns the
 /// query, the debounce and the results; a second field here would be a second
 /// piece of state saying what the customer is looking for. This is a button
 /// wearing a field's clothes, and it says so to a screen reader.
 ///
-/// White-filled and borderless rather than the app's usual muted grey with a
-/// hairline: against the brand purple the fill alone separates the field from
-/// the header, and an outline on top of that contrast is noise.
+/// White on the page's soft tint, with a hairline. The field used to sit on a
+/// purple header where its fill alone was enough to separate it; on a light
+/// header the two whites are too close and the border is what draws the box.
 ///
-/// The reference design puts a barcode-scan button at the far end of it. There
-/// is none here, because nothing in this app can scan one - no camera
-/// permission is declared, no scanner package is a dependency, and no endpoint
-/// looks a product up by barcode. A button that opens nothing is worse than an
-/// absent one.
+/// The reference draws no magnifier and no outline: a plain white box lifted
+/// off the page tint by a shadow, the hint right-aligned, and a scan-frame
+/// glyph at the leading (right) end. The glyph is not a second control - the
+/// whole box is one button to the search screen - because nothing in this app
+/// can scan a barcode: no camera permission is declared, no scanner package is
+/// a dependency, and no endpoint looks a product up by one. Drawing it as part
+/// of the field rather than as an [IconButton] is what keeps it from being a
+/// button that opens nothing.
 class _SearchField extends StatelessWidget implements PreferredSizeWidget {
   const _SearchField();
 
@@ -231,28 +200,35 @@ class _SearchField extends StatelessWidget implements PreferredSizeWidget {
         child: Material(
           color: colors.surface,
           borderRadius: Radii.fieldRadius,
+          elevation: 1,
+          shadowColor: colors.overlay.withValues(alpha: 0.18),
           child: InkWell(
             onTap: () => context.push('/search'),
             borderRadius: Radii.fieldRadius,
-            child: Container(
-              height: ControlHeight.md,
-              padding: const EdgeInsets.symmetric(horizontal: Space.md),
-              alignment: AlignmentDirectional.centerStart,
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.search_rounded,
-                    size: 20,
-                    color: colors.textTertiary,
-                  ),
-                  const SizedBox(width: Space.sm),
-                  Text(
-                    'ابحث عن منتجات...',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: colors.textTertiary,
+            // The bar above this one is pinned left-to-right; the field is not,
+            // so it has to say so rather than inherit it. Leading here means
+            // the right edge, which is where the reference puts the glyph.
+            child: Directionality(
+              textDirection: TextDirection.rtl,
+              child: SizedBox(
+                height: ControlHeight.md,
+                child: Row(
+                  children: <Widget>[
+                    const SizedBox(width: Space.md),
+                    Icon(
+                      Icons.center_focus_weak_rounded,
+                      size: 22,
+                      color: colors.textSecondary,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: Space.xl2),
+                    Text(
+                      'ابحث عن منتجات..',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: colors.textTertiary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -264,38 +240,20 @@ class _SearchField extends StatelessWidget implements PreferredSizeWidget {
 
 /// A section title with an optional "see all" beside it.
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({
-    required this.title,
-    this.onSeeAll,
-    this.onDark = false,
-  });
+  const _SectionHeader({required this.title, this.onSeeAll});
 
   final String title;
   final VoidCallback? onSeeAll;
-  final bool onDark;
 
   @override
   Widget build(BuildContext context) {
-    final JackColors colors = context.colors;
-
     return Row(
       children: <Widget>[
         Expanded(
-          child: Text(
-            title,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: onDark ? colors.onPrimary : colors.textPrimary,
-            ),
-          ),
+          child: Text(title, style: Theme.of(context).textTheme.titleSmall),
         ),
         if (onSeeAll != null)
-          TextButton(
-            onPressed: onSeeAll,
-            style: onDark
-                ? TextButton.styleFrom(foregroundColor: colors.onPrimary)
-                : null,
-            child: const Text('عرض الكل'),
-          ),
+          TextButton(onPressed: onSeeAll, child: const Text('عرض الكل')),
       ],
     );
   }
@@ -332,10 +290,10 @@ class _CategoryStrip extends StatelessWidget {
           ),
         ),
         SizedBox(
-          // The 64pt disc, the gap, and two lines of `labelSmall` at the
+          // The 68pt card, the gap, and two lines of `labelSmall` at the
           // Arabic face's line box - which is looser than `fontSize * height`
-          // predicts, so this is not 64 + 4 + 2 * 16.8.
-          height: 118,
+          // predicts, so this is not 68 + 8 + 2 * 16.8.
+          height: 126,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: kScreenPadding),
@@ -362,7 +320,10 @@ class _CategoryTile extends StatelessWidget {
 
     return SizedBox(
       width: 76,
-      child: InkWell(
+      child: CategoryTile(
+        category: category,
+        label: name,
+        tileSize: 68,
         onTap: () => context.push(
           Uri(
             path: '/products',
@@ -371,20 +332,6 @@ class _CategoryTile extends StatelessWidget {
               'title': name,
             },
           ).toString(),
-        ),
-        borderRadius: BorderRadius.circular(Radii.md),
-        child: Column(
-          children: <Widget>[
-            CategoryThumb(category: category, size: 64),
-            const SizedBox(height: Space.xs),
-            Text(
-              name,
-              style: Theme.of(context).textTheme.labelSmall,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
         ),
       ),
     );
@@ -395,28 +342,174 @@ class _CategoryTile extends StatelessWidget {
 /// so it reads as scrollable without needing an affordance.
 const double _kOfferCardWidth = 176;
 
-/// "عروض مميزة": the purple block at the top of the shop front.
+/// How many products the offers shelf shows.
 ///
-/// The reference design puts two things here - a purple promo banner reading
-/// "خصم 30% على جميع المنتجات", and a row of discounted products under it. They
-/// are one component here, for one reason: *nothing in this product can promise
-/// a store-wide discount.* There is no promotions endpoint, no campaign entity
-/// and no settings key for one, so a banner printing a flat 30% would be an
-/// advertisement the shop never agreed to honour, and the customer would find
-/// that out at the totals line.
+/// A shelf is an editorial choice, not a dump of everything that qualifies.
+/// Five is enough to read as a selection and short enough that the customer
+/// reaches the end of it, and "عرض الكل" is there for the rest.
+const int _kOfferShelfLimit = 5;
+
+/// The purple promotion the reference pack puts at the top of the shop front.
 ///
-/// So the headline is derived instead. The percentage is the deepest discount
-/// actually on the shelf right now, the wording says "منتجات مختارة" rather than
-/// "جميع المنتجات", and the products backing the claim are inside the same card
-/// - tappable, priced, and struck through by the server's own `compareAtPrice`.
-/// When nothing is discounted the section is absent rather than empty: a purple
-/// card reading "خصم حتى 0%" is worse than no card at all.
+/// The reference prints "خصم 30% على جميع المنتجات". This one does not, for one
+/// reason: *nothing in this product can promise a store-wide discount.* There is
+/// no promotions endpoint, no campaign entity and no settings key for one, so a
+/// flat 30% here would be an advertisement the shop never agreed to honour, and
+/// the customer would find that out at the totals line.
+///
+/// So the headline is derived. The percentage is the deepest discount actually
+/// on the shelf right now, the second line says "منتجات مختارة" rather than
+/// "جميع المنتجات", and the products backing the claim are in the offers shelf
+/// further down - tappable, priced, and struck through by the server's own
+/// `compareAtPrice`. When nothing is discounted the banner is absent rather than
+/// empty: a purple card reading "خصم حتى 0%" is worse than no card at all.
+///
+/// The picture is a photograph, which is what the reference asks for and what
+/// this card could not do until the catalogue carried any. It is the deepest
+/// discounted product's own photograph rather than the reference's generic
+/// still life of a basket: the catalogue is the only source of imagery this app
+/// has, and a banner showing the actual bargain is the honest version of one
+/// showing a basket of groceries that are not on offer. See [_PromoArt].
+class _PromoBanner extends StatelessWidget {
+  const _PromoBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+    final List<Product> offers = context.watch<ProductListController>().offers;
+
+    if (offers.isEmpty) return const SizedBox(height: Space.lg);
+
+    final Product hero = offers.first;
+    final int best = hero.discountBasisPoints;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        kScreenPadding,
+        Space.lg,
+        kScreenPadding,
+        0,
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(Radii.xl2),
+          gradient: LinearGradient(
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
+            colors: <Color>[colors.primary, colors.secondary],
+          ),
+        ),
+        padding: const EdgeInsets.all(Space.lg),
+        // The reference card is 0.436 as tall as it is wide - on a 411dp phone
+        // with the screen's own margins that is 379 x 165 - and most of that
+        // height is the headline. Measured off the board rather than guessed;
+        // the card this replaced was ~126 and read as a strip.
+        constraints: const BoxConstraints(minHeight: 165),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    'خصم حتى ${formatDiscountPercent(best)}',
+                    style: text.headlineMedium?.copyWith(
+                      color: colors.onPrimary,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: Space.xxs),
+                  Text(
+                    'على منتجات مختارة',
+                    style: text.bodyMedium?.copyWith(
+                      color: colors.onPrimary.withValues(alpha: 0.9),
+                    ),
+                  ),
+                  const SizedBox(height: Space.md),
+                  // An outlined white pill, which is what the reference draws.
+                  // A *filled* white one is the heaviest thing on the card and
+                  // pulls the eye off the headline it is supposed to follow.
+                  OutlinedButton(
+                    onPressed: () => context.push('/products'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colors.onPrimary,
+                      side: BorderSide(color: colors.onPrimary, width: 1.5),
+                      minimumSize: const Size(0, ControlHeight.sm),
+                      padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text('تسوق الآن'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: Space.md),
+            _PromoArt(url: hero.primaryImage),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The photograph on the promotion card.
+///
+/// Circular, with a translucent white ring. The reference's art is a cut-out
+/// with no background behind it, which a rectangular photograph cannot be - a
+/// square of someone's kitchen pasted onto the gradient reads as a mistake. A
+/// disc is the shape that lets a photograph sit on a coloured card, and the
+/// ring is what keeps a dark photograph from dissolving into the purple.
+///
+/// Falls back to the basket glyph, because the banner is drawn from the first
+/// offer the server returned and nothing guarantees that row has an image.
+class _PromoArt extends StatelessWidget {
+  const _PromoArt({required this.url});
+
+  final String? url;
+
+  /// The reference's still life is about 45% of the card's width and nearly its
+  /// full height. A photograph cannot bleed off a gradient the way a cut-out
+  /// can, but it can be that size: 132 against a 165-tall card.
+  static const double _disc = 132;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color ink = context.colors.onPrimary;
+
+    return Container(
+      width: _disc,
+      height: _disc,
+      decoration: BoxDecoration(
+        color: ink.withValues(alpha: 0.16),
+        shape: BoxShape.circle,
+        border: Border.all(color: ink.withValues(alpha: 0.35), width: 2),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: url == null
+          ? const Center(child: EmojiGlyph('🧺', size: 44))
+          : ProductImage(
+              url: url,
+              size: _disc,
+              borderRadius: BorderRadius.circular(_disc / 2),
+            ),
+    );
+  }
+}
+
+/// "عروض مميزة": the discounted shelf, on the page rather than in a coloured
+/// block of its own.
+///
+/// It used to live inside the promo card. The reference pack draws the two as
+/// separate things - a purple banner near the top, and a plain titled shelf
+/// lower down - and it is the better arrangement anyway: the cards are white, so
+/// a purple surround made every one of them a cut-out.
 class _OffersSection extends StatelessWidget {
   const _OffersSection();
 
   @override
   Widget build(BuildContext context) {
-    final JackColors colors = context.colors;
     final ProductListController controller = context
         .watch<ProductListController>();
     final CartController cart = context.watch<CartController>();
@@ -426,77 +519,66 @@ class _OffersSection extends StatelessWidget {
 
     // Cached on the controller against the product list it came from: this
     // section watches the basket too, so it rebuilds on every "+" tap.
+    //
+    // Every product in here is one the server itself marked down - the list is
+    // filtered on `compareAtPrice`, not on anything this screen invented - and
+    // it arrives deepest discount first, so the five taken off the front are
+    // the five best ones really on the shelf.
     final List<Product> offers = controller.offers;
 
     if (offers.isEmpty) return const SizedBox.shrink();
 
-    final Cart? basket = cart.value;
-    final int best = offers.first.discountBasisPoints;
+    final int shown = math.min(offers.length, _kOfferShelfLimit);
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        kScreenPadding,
-        Space.xl,
-        kScreenPadding,
-        0,
-      ),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: Radii.cardRadius,
-          gradient: LinearGradient(
-            begin: AlignmentDirectional.topStart,
-            end: AlignmentDirectional.bottomEnd,
-            colors: <Color>[colors.primary, colors.secondary],
+    final Cart? basket = cart.value;
+    final Map<String, Category> categories = context
+        .watch<CatalogController>()
+        .byId;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            kScreenPadding,
+            Space.xl,
+            Space.sm,
+            Space.sm,
+          ),
+          child: _SectionHeader(
+            title: 'عروض مميزة',
+            onSeeAll: () => context.push('/products'),
           ),
         ),
-        padding: const EdgeInsets.only(bottom: Space.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            const Padding(
-              padding: EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, 0),
-              child: _SectionHeader(title: 'عروض مميزة', onDark: true),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Space.lg),
-              child: Text(
-                'خصم حتى ${formatBasisPoints(best)} على منتجات مختارة',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: colors.onPrimary.withValues(alpha: 0.9),
+        SizedBox(
+          // Same rule as the grid: a card is its width plus the text block.
+          // Every card in here is discounted by definition, so every one of
+          // them carries the struck-through compare-at line - the tallest case
+          // the budget has to cover.
+          height: _kOfferCardWidth + kProductCardTextExtent,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: kScreenPadding),
+            itemCount: shown,
+            separatorBuilder: (_, _) => const SizedBox(width: Space.md),
+            itemBuilder: (BuildContext context, int index) {
+              final Product product = offers[index];
+              return SizedBox(
+                width: _kOfferCardWidth,
+                child: ProductCard(
+                  product: product,
+                  locale: locale,
+                  art: artFor(categories, product),
+                  quantityInCart: basket?.quantityOf(product.id) ?? 0,
+                  busy: cart.isPending(product.id),
+                  onTap: () => context.push('/product/${product.id}'),
+                  onAdd: () => unawaited(cart.add(product.id)),
                 ),
-              ),
-            ),
-            const SizedBox(height: Space.md),
-            SizedBox(
-              // Same rule as the grid: a card is its width plus the text block.
-              // Every card in here is discounted by definition, so every one of
-              // them carries the struck-through compare-at line - the tallest
-              // case the budget has to cover.
-              height: _kOfferCardWidth + kProductCardTextExtent,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: Space.lg),
-                itemCount: offers.length,
-                separatorBuilder: (_, _) => const SizedBox(width: Space.md),
-                itemBuilder: (BuildContext context, int index) {
-                  final Product product = offers[index];
-                  return SizedBox(
-                    width: _kOfferCardWidth,
-                    child: ProductCard(
-                      product: product,
-                      locale: locale,
-                      quantityInCart: basket?.quantityOf(product.id) ?? 0,
-                      busy: cart.isPending(product.id),
-                      onTap: () => context.push('/product/${product.id}'),
-                      onAdd: () => unawaited(cart.add(product.id)),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
+              );
+            },
+          ),
         ),
-      ),
+      ],
     );
   }
 }

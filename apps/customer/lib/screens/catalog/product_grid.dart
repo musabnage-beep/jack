@@ -14,6 +14,7 @@ import '../../theme/colors.dart';
 import '../../theme/tokens.dart';
 import '../../ui/async_view.dart';
 import '../../ui/buttons.dart';
+import '../../ui/category_art.dart';
 import '../../ui/product_card.dart';
 import '../../ui/state_views.dart';
 
@@ -81,6 +82,13 @@ class _ProductGridState extends State<ProductGrid> {
     );
     final Cart? basket = cart.value;
 
+    // Built once per build rather than per card: `byId` walks the whole
+    // category tree, and doing that inside `itemBuilder` would redo it for
+    // every tile of every frame of a scroll.
+    final Map<String, Category> categories = context
+        .watch<CatalogController>()
+        .byId;
+
     return AsyncView<List<Product>>(
       value: controller.products,
       onRetry: controller.refresh,
@@ -108,6 +116,7 @@ class _ProductGridState extends State<ProductGrid> {
                   return ProductCard(
                     product: product,
                     locale: locale,
+                    art: artFor(categories, product),
                     quantityInCart: basket?.quantityOf(product.id) ?? 0,
                     busy: cart.isPending(product.id),
                     onTap: () => context.push('/product/${product.id}'),

@@ -27,6 +27,7 @@ const Color _gradientTop = Color(0xFF6630C6);
 const Color _gradientBottom = Color(0xFF552EB2);
 const Color _ink = Color(0xFFFFFFFF);
 const Color _letter = Color(0xFF6630C6);
+const Color _leaf = Color(0xFF45C16C);
 
 /// Legacy square icons, keyed by the density bucket that holds them.
 ///
@@ -203,6 +204,43 @@ void _paintMark(Canvas canvas, double size, {required double extent}) {
       ..strokeWidth = w * 0.11
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round,
+  );
+
+  // The leaf, off the stem's top-right shoulder, same shape as `_paintLetter`
+  // in splash_screen.dart. It matters here and not only there: from Android 12
+  // the system's starting window *is* the launcher icon on a flat brand colour,
+  // so this drawing is literally the storyboard's second frame, `ظهور الأيقونة`
+  // - and that frame has a leaf. Without it the sequence loses the leaf at the
+  // handover into Flutter and grows it back, which is the kind of discontinuity
+  // the whole retime was for.
+  //
+  // The letter here is squatter than the splash's (stem 0.40..0.80 against
+  // 0.24..0.88 of its box), so the leaf is the same curve at 0.8 scale rather
+  // than a straight copy of those coordinates - at full size it would push up
+  // through the bag's mouth and collide with the handle. It cannot go much
+  // under that either: the first attempt at 0.6 reads as a green dot once the
+  // icon is down at 48dp, not as a leaf.
+  canvas.drawPath(
+    Path()
+      ..moveTo(w * 0.575, h * 0.420)
+      ..cubicTo(
+        w * 0.591,
+        h * 0.266,
+        w * 0.687,
+        h * 0.254,
+        w * 0.727,
+        h * 0.305,
+      )
+      ..cubicTo(
+        w * 0.703,
+        h * 0.433,
+        w * 0.623,
+        h * 0.471,
+        w * 0.575,
+        h * 0.420,
+      )
+      ..close(),
+    Paint()..color = _leaf,
   );
 
   canvas.restore();

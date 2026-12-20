@@ -69,3 +69,98 @@ class BrandAppBar extends StatelessWidget implements PreferredSizeWidget {
     );
   }
 }
+
+/// The light header the reference designs put over the shop front and the aisle
+/// map: the store you are shopping, on the page's own tint.
+///
+/// Not [BrandAppBar]. Those two screens are walls of produce photography, and a
+/// purple slab above them reads as a second brand competing with the shelves;
+/// the references draw the brand here as a single purple pin instead. The
+/// account screen keeps the purple bar, because it has no photographs in it and
+/// the identity block underneath needs something to grow out of.
+///
+/// Flat against the body with no fill of its own, so the header and the first
+/// inch of the page are one surface - which is what stops the search field
+/// below from looking parked under a bar.
+class JackLocationBar extends StatelessWidget implements PreferredSizeWidget {
+  const JackLocationBar({
+    required this.label,
+    required this.onTap,
+    super.key,
+    this.actions,
+    this.bottom,
+  });
+
+  /// Which store is answering. Null is not a state here - the caller passes
+  /// "اختر الفرع" - because a header that disappears when nothing is selected
+  /// takes the control for selecting it away too.
+  final String label;
+  final VoidCallback onTap;
+  final List<Widget>? actions;
+  final PreferredSizeWidget? bottom;
+
+  @override
+  Size get preferredSize =>
+      Size.fromHeight(kToolbarHeight + (bottom?.preferredSize.height ?? 0));
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+
+    // Left-to-right, deliberately, in an app that is otherwise right-to-left.
+    // Every screen of the reference puts the store selector hard against the
+    // *left* edge and the single action against the right, and it does so
+    // consistently enough across four screenshots to be the design rather than
+    // an export accident. Only the order of the two slots is pinned; the label
+    // inside is Arabic and still shapes right-to-left.
+    //
+    // `bottom` is outside the override on purpose - the search field under this
+    // bar is full-width and reads right-to-left like the rest of the page.
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: AppBar(
+        backgroundColor: colors.backgroundSoft,
+        foregroundColor: colors.textPrimary,
+        centerTitle: false,
+        titleSpacing: kScreenPadding,
+        systemOverlayStyle: Theme.of(context).brightness == Brightness.light
+            ? SystemUiOverlayStyle.dark
+            : SystemUiOverlayStyle.light,
+        actions: actions,
+        bottom: bottom,
+        title: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(Radii.md),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: Space.xs),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.location_on_rounded,
+                  size: 20,
+                  color: colors.primary,
+                ),
+                const SizedBox(width: Space.xs),
+                Flexible(
+                  child: Text(
+                    label,
+                    style: text.titleSmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Icon(
+                  Icons.expand_more_rounded,
+                  size: 20,
+                  color: colors.textSecondary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -55,6 +55,21 @@ void main() {
     expect(formatBasisPoints(1500).contains(RegExp('15|١٥')), isTrue);
   });
 
+  group('formatDiscountPercent', () {
+    test('drops the decimals that a real markdown produces', () {
+      // 11.50 off 14.00 is 17.857%. Almost no genuine price pair lands on a
+      // round percentage, so this is the normal case and not the edge.
+      expect(formatDiscountPercent(1785).contains(RegExp(r'[.,٫]')), isFalse);
+      expect(formatDiscountPercent(1785).endsWith('٪'), isTrue);
+    });
+
+    test('never rounds a discount up', () {
+      // 18.51% off is not "19% off", and the basket total would say so.
+      expect(formatDiscountPercent(1851).contains(RegExp('18|١٨')), isTrue);
+      expect(formatDiscountPercent(1899).contains(RegExp('18|١٨')), isTrue);
+    });
+  });
+
   test('formatQuantity trims trailing zeros on a weight', () {
     // "2 كجم", never "2.000 كجم".
     expect(formatQuantity(2).contains(RegExp(r'[.,٫]')), isFalse);

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The dark-mode copy of values-v31/styles.xml. Identical, deliberately: the
+    launch is the brand's purple whichever way the phone is set, because the
+    storyboard has one version and the app icon has one version.
+-->
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/jack_brand</item>
+    </style>
+    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@color/jack_brand</item>
+    </style>
+</resources>

@@ -71,6 +71,21 @@ String formatBasisPoints(int basisPoints, {String locale = 'ar'}) {
   return '${_decimal(locale, min: 0, max: 2).format(percent)}٪';
 }
 
+/// A discount, as a whole percent that is never rounded up.
+///
+/// `1851` -> `'18٪'`. Two decimals are right for a tax rate, which is a legal
+/// figure, and wrong for an offer: "خصم 18.51٪" in a corner badge reads as a
+/// measurement rather than as a deal, and it is what a markdown of 11.50 from
+/// 14.00 produces every time - almost no real price pair lands on a round one.
+///
+/// It truncates rather than rounds because the badge is a claim about money.
+/// Saying 19٪ over a price that is 18.51٪ off is an overstatement the basket
+/// would then contradict; saying 18٪ is merely modest.
+String formatDiscountPercent(int basisPoints, {String locale = 'ar'}) {
+  final int percent = basisPoints ~/ basisPointsPerPercent;
+  return '${_decimal(locale, min: 0, max: 0).format(percent)}٪';
+}
+
 /// The customer-facing amount: `12345` -> `'123.45 ر.س'`.
 ///
 /// Two fraction digits always. A price that renders as "12.5 ر.س" next to
