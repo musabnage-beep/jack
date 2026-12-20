@@ -24,8 +24,8 @@ services:
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     # Migrate, seed, then start. The Prisma CLI is kept in the runtime image
-    # for exactly this.
-    dockerCommand: sh -c "pnpm db:deploy && pnpm db:seed && node dist/main.js"
+    # for exactly this. Render already runs this through `sh -c`, so no wrapper.
+    dockerCommand: pnpm db:deploy && pnpm db:seed && node dist/main.js
     healthCheckPath: /api/v1/health
     envVars:
       - key: DATABASE_URL
