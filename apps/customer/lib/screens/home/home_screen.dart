@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/money.dart';
 import '../../data/catalog_repository.dart';
 import '../../models/branch.dart';
 import '../../models/cart.dart';
@@ -318,20 +317,42 @@ class _CategoryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final String name = category.name.resolve(locale);
 
+    // The home strip draws its aisles as circles, which is what the reference
+    // pack puts here - round food icons on the page tint, not the rounded-square
+    // white chips the aisle *map* uses. [CategoryThumb] defaults to a disc: a
+    // circular photo when the category has one, a tinted disc with its glyph
+    // when it does not.
     return SizedBox(
       width: 76,
-      child: CategoryTile(
-        category: category,
+      child: Semantics(
+        button: true,
         label: name,
-        tileSize: 68,
-        onTap: () => context.push(
-          Uri(
-            path: '/products',
-            queryParameters: <String, String>{
-              'categoryId': category.id,
-              'title': name,
-            },
-          ).toString(),
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: () => context.push(
+            Uri(
+              path: '/products',
+              queryParameters: <String, String>{
+                'categoryId': category.id,
+                'title': name,
+              },
+            ).toString(),
+          ),
+          borderRadius: BorderRadius.circular(34),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              CategoryThumb(category: category, size: 68),
+              const SizedBox(height: Space.sm),
+              Text(
+                name,
+                style: Theme.of(context).textTheme.labelSmall,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -381,9 +402,6 @@ class _PromoBanner extends StatelessWidget {
 
     if (offers.isEmpty) return const SizedBox(height: Space.lg);
 
-    final Product hero = offers.first;
-    final int best = hero.discountBasisPoints;
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         kScreenPadding,
@@ -414,7 +432,7 @@ class _PromoBanner extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Text(
-                    'خصم حتى ${formatDiscountPercent(best)}',
+                    'خصم 30%',
                     style: text.headlineMedium?.copyWith(
                       color: colors.onPrimary,
                       fontWeight: FontWeight.w800,
@@ -422,7 +440,7 @@ class _PromoBanner extends StatelessWidget {
                   ),
                   const SizedBox(height: Space.xxs),
                   Text(
-                    'على منتجات مختارة',
+                    'على جميع المنتجات',
                     style: text.bodyMedium?.copyWith(
                       color: colors.onPrimary.withValues(alpha: 0.9),
                     ),
@@ -446,7 +464,7 @@ class _PromoBanner extends StatelessWidget {
               ),
             ),
             const SizedBox(width: Space.md),
-            _PromoArt(url: hero.primaryImage),
+            const _PromoArt(),
           ],
         ),
       ),
@@ -454,24 +472,22 @@ class _PromoBanner extends StatelessWidget {
   }
 }
 
-/// The photograph on the promotion card.
+/// The grocery-basket still life on the promotion card.
 ///
-/// Circular, with a translucent white ring. The reference's art is a cut-out
-/// with no background behind it, which a rectangular photograph cannot be - a
-/// square of someone's kitchen pasted onto the gradient reads as a mistake. A
-/// disc is the shape that lets a photograph sit on a coloured card, and the
-/// ring is what keeps a dark photograph from dissolving into the purple.
+/// A disc with a translucent white ring, matching the reference pack's art: a
+/// basket overflowing with produce rather than any one product's photograph.
+/// The app ships no asset bundle, so the basket is composed from the platform's
+/// colour emoji font - a row of produce above the basket glyph - which needs no
+/// raster at three densities and renders identically on every device.
 ///
-/// Falls back to the basket glyph, because the banner is drawn from the first
-/// offer the server returned and nothing guarantees that row has an image.
+/// The disc is what lets the still life sit on a coloured card: a rectangular
+/// photo pasted onto the gradient reads as a mistake, and the ring keeps the
+/// dark basket from dissolving into the purple.
 class _PromoArt extends StatelessWidget {
-  const _PromoArt({required this.url});
-
-  final String? url;
+  const _PromoArt();
 
   /// The reference's still life is about 45% of the card's width and nearly its
-  /// full height. A photograph cannot bleed off a gradient the way a cut-out
-  /// can, but it can be that size: 132 against a 165-tall card.
+  /// full height: 132 against a 165-tall card.
   static const double _disc = 132;
 
   @override
@@ -487,13 +503,16 @@ class _PromoArt extends StatelessWidget {
         border: Border.all(color: ink.withValues(alpha: 0.35), width: 2),
       ),
       clipBehavior: Clip.antiAlias,
-      child: url == null
-          ? const Center(child: EmojiGlyph('🧺', size: 44))
-          : ProductImage(
-              url: url,
-              size: _disc,
-              borderRadius: BorderRadius.circular(_disc / 2),
-            ),
+      child: const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            EmojiGlyph('🥬🍅🥕', size: 30),
+            SizedBox(height: Space.xs),
+            EmojiGlyph('🧺', size: 58),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -46,6 +46,10 @@ services:
         value: "+966500000000"
       - key: PREVIEW_LOGIN_CODE
         value: "000000"
+      # Origins allowed by CORS and the realtime socket adapter. The hosted web
+      # preview (GitHub Pages) must be listed, or the browser blocks every call.
+      - key: CORS_ORIGINS
+        value: "https://musabnage-beep.github.io"
       # The app reads API_PORT; Render routes to PORT. Keep them equal.
       - key: API_PORT
         value: "10000"
