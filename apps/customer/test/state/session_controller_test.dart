@@ -60,6 +60,9 @@ void main() {
       api: api.client,
       auth: AuthRepository(api.client),
       preferences: await Preferences.open(),
+      // The launch splash floor is a cold-start concern, not a state-machine
+      // one; zero it so these tests assert the resolved state without waiting.
+      minimumSplash: Duration.zero,
     );
   }
 

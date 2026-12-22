@@ -26,13 +26,16 @@ class SessionController extends ChangeNotifier {
     required ApiClient api,
     required AuthRepository auth,
     required Preferences preferences,
+    Duration minimumSplash = const Duration(milliseconds: 2200),
   }) : _api = api,
        _auth = auth,
-       _preferences = preferences;
+       _preferences = preferences,
+       _minimumSplash = minimumSplash;
 
   final ApiClient _api;
   final AuthRepository _auth;
   final Preferences _preferences;
+  final Duration _minimumSplash;
 
   SessionStatus _status = SessionStatus.unknown;
   Customer? _customer;
@@ -67,28 +70,49 @@ class SessionController extends ChangeNotifier {
   /// applied whenever it lands, including after the customer is already looking
   /// at the shop.
   Future<void> bootstrap() async {
+    // The branded splash is only on screen while the status is [unknown]; the
+    // router pulls it away the instant this resolves. With no stored token that
+    // can happen in a single frame, so the intro never plays. Floor every
+    // bootstrap-path resolution to [_minimumSplash] from now, so the animation
+    // is always seen through at least once on a cold start.
+    final DateTime notBefore = DateTime.now().add(_minimumSplash);
+
     _locale = _preferences.locale;
 
     final bool hadSession = await _api.restore() != null;
     if (!hadSession) {
+      await _holdUntil(notBefore);
       _set(SessionStatus.anonymous, null);
       return;
     }
 
     try {
-      await _validate().timeout(_launchDeadline);
+      await _validate(notBefore).timeout(_launchDeadline);
     } on TimeoutException {
       _set(SessionStatus.authenticated, null);
+    }
+  }
+
+  /// Waits until [notBefore], if that moment is still ahead. Used only to keep
+  /// the launch splash on screen for its minimum; it never delays a resolution
+  /// the customer is actively waiting on (sign-in, profile, refresh).
+  Future<void> _holdUntil(DateTime notBefore) async {
+    final Duration remaining = notBefore.difference(DateTime.now());
+    if (remaining > Duration.zero) {
+      await Future<void>.delayed(remaining);
     }
   }
 
   /// Asks the server who this token belongs to, and never throws: every outcome
   /// it can have is a session state, and the caller above may have stopped
   /// waiting for it.
-  Future<void> _validate() async {
+  Future<void> _validate(DateTime notBefore) async {
     try {
-      _adopt(await _auth.me());
+      final Customer customer = await _auth.me();
+      await _holdUntil(notBefore);
+      _adopt(customer);
     } on ApiException catch (error) {
+      await _holdUntil(notBefore);
       if (error.isNetwork) {
         // Offline at launch. The token is probably fine, and signing the
         // customer out because a lift has no signal would be the app's fault.

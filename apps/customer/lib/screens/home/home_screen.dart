@@ -400,7 +400,13 @@ class _PromoBanner extends StatelessWidget {
     final TextTheme text = Theme.of(context).textTheme;
     final List<Product> offers = context.watch<ProductListController>().offers;
 
-    if (offers.isEmpty) return const SizedBox(height: Space.lg);
+    // The offers shelf arrives deepest-discount first, so the headline figure
+    // is the first product's. A sub-1% rounding - or an empty shelf - leaves
+    // the banner out rather than printing "خصم حتى 0%", which the dartdoc above
+    // calls worse than no card at all.
+    final Product? top = offers.isEmpty ? null : offers.first;
+    final int percent = (top?.discountBasisPoints ?? 0) ~/ 100;
+    if (top == null || percent < 1) return const SizedBox(height: Space.lg);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -432,7 +438,7 @@ class _PromoBanner extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Text(
-                    'خصم 30%',
+                    'خصم حتى $percent%',
                     style: text.headlineMedium?.copyWith(
                       color: colors.onPrimary,
                       fontWeight: FontWeight.w800,
@@ -440,7 +446,7 @@ class _PromoBanner extends StatelessWidget {
                   ),
                   const SizedBox(height: Space.xxs),
                   Text(
-                    'على جميع المنتجات',
+                    'على منتجات مختارة',
                     style: text.bodyMedium?.copyWith(
                       color: colors.onPrimary.withValues(alpha: 0.9),
                     ),
@@ -464,7 +470,7 @@ class _PromoBanner extends StatelessWidget {
               ),
             ),
             const SizedBox(width: Space.md),
-            const _PromoArt(),
+            _PromoArt(product: top),
           ],
         ),
       ),
@@ -472,19 +478,23 @@ class _PromoBanner extends StatelessWidget {
   }
 }
 
-/// The grocery-basket still life on the promotion card.
+/// The still life on the promotion card: the discounted product's own photo.
 ///
-/// A disc with a translucent white ring, matching the reference pack's art: a
-/// basket overflowing with produce rather than any one product's photograph.
-/// The app ships no asset bundle, so the basket is composed from the platform's
-/// colour emoji font - a row of produce above the basket glyph - which needs no
-/// raster at three densities and renders identically on every device.
+/// A disc with a translucent white ring, matching the reference pack's art. When
+/// the deepest-discounted product carries a photograph that is what the disc
+/// shows - the honest version of the reference's generic basket, since a banner
+/// about an offer should picture the thing on offer. Products with no photo are
+/// the common case, so the fallback is the composed emoji basket the card used
+/// before: a row of produce over the basket glyph, which needs no asset bundle
+/// and renders identically on every device.
 ///
-/// The disc is what lets the still life sit on a coloured card: a rectangular
-/// photo pasted onto the gradient reads as a mistake, and the ring keeps the
-/// dark basket from dissolving into the purple.
+/// The disc is what lets either sit on a coloured card: a rectangular photo
+/// pasted onto the gradient reads as a mistake, and the ring keeps a dark image
+/// from dissolving into the purple.
 class _PromoArt extends StatelessWidget {
-  const _PromoArt();
+  const _PromoArt({required this.product});
+
+  final Product product;
 
   /// The reference's still life is about 45% of the card's width and nearly its
   /// full height: 132 against a 165-tall card.
@@ -503,16 +513,23 @@ class _PromoArt extends StatelessWidget {
         border: Border.all(color: ink.withValues(alpha: 0.35), width: 2),
       ),
       clipBehavior: Clip.antiAlias,
-      child: const Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            EmojiGlyph('🥬🍅🥕', size: 30),
-            SizedBox(height: Space.xs),
-            EmojiGlyph('🧺', size: 58),
-          ],
-        ),
-      ),
+      child: product.primaryImage == null
+          ? const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  EmojiGlyph('🥬🍅🥕', size: 30),
+                  SizedBox(height: Space.xs),
+                  EmojiGlyph('🧺', size: 58),
+                ],
+              ),
+            )
+          : ProductImage(
+              url: product.primaryImage,
+              size: _disc,
+              fit: BoxFit.cover,
+              borderRadius: BorderRadius.circular(_disc / 2),
+            ),
     );
   }
 }
