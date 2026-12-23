@@ -93,6 +93,11 @@ class _JackAppState extends State<JackApp> {
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
+        // Pinned to light. The brand is the purple-on-white of the reference
+        // pack, and a customer whose phone is in dark mode would otherwise be
+        // shown a theme the design was never drawn for - which reads as a
+        // different, half-finished app rather than as "dark mode".
+        themeMode: ThemeMode.light,
         routerConfig: _router,
         // The UI is Arabic and right-to-left, matching the two dashboards.
         // `ar` without a region: the copy is Modern Standard Arabic and a
