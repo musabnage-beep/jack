@@ -289,17 +289,36 @@ class _CategoryStrip extends StatelessWidget {
           ),
         ),
         SizedBox(
-          // The 68pt card, the gap, and two lines of `labelSmall` at the
-          // Arabic face's line box - which is looser than `fontSize * height`
-          // predicts, so this is not 68 + 8 + 2 * 16.8.
-          height: 126,
+          // The chip, the gap, and two lines of `labelSmall` at the Arabic
+          // face's line box - which is looser than `fontSize * height`
+          // predicts, so this is not 64 + 8 + 2 * 16.8 exactly.
+          height: 112,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: kScreenPadding),
             itemCount: categories.length,
             separatorBuilder: (_, _) => const SizedBox(width: Space.md),
-            itemBuilder: (BuildContext context, int index) =>
-                _CategoryTile(category: categories[index], locale: locale),
+            itemBuilder: (BuildContext context, int index) {
+              final Category category = categories[index];
+              final String name = category.name.resolve(locale);
+              return SizedBox(
+                width: _kCategoryChip,
+                child: CategoryTile(
+                  category: category,
+                  label: name,
+                  tileSize: _kCategoryChip,
+                  onTap: () => context.push(
+                    Uri(
+                      path: '/products',
+                      queryParameters: <String, String>{
+                        'categoryId': category.id,
+                        'title': name,
+                      },
+                    ).toString(),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -307,57 +326,19 @@ class _CategoryStrip extends StatelessWidget {
   }
 }
 
-class _CategoryTile extends StatelessWidget {
-  const _CategoryTile({required this.category, required this.locale});
-
-  final Category category;
-  final AppLocale locale;
-
-  @override
-  Widget build(BuildContext context) {
-    final String name = category.name.resolve(locale);
-
-    // The home strip draws its aisles as circles, which is what the reference
-    // pack puts here - round food icons on the page tint, not the rounded-square
-    // white chips the aisle *map* uses. [CategoryThumb] defaults to a disc: a
-    // circular photo when the category has one, a tinted disc with its glyph
-    // when it does not.
-    return SizedBox(
-      width: 76,
-      child: Semantics(
-        button: true,
-        label: name,
-        excludeSemantics: true,
-        child: InkWell(
-          onTap: () => context.push(
-            Uri(
-              path: '/products',
-              queryParameters: <String, String>{
-                'categoryId': category.id,
-                'title': name,
-              },
-            ).toString(),
-          ),
-          borderRadius: BorderRadius.circular(34),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              CategoryThumb(category: category, size: 68),
-              const SizedBox(height: Space.sm),
-              Text(
-                name,
-                style: Theme.of(context).textTheme.labelSmall,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
+/// The aisle chip on the home strip.
+///
+/// The strip used to draw 68pt *discs* here, on the reading that the reference
+/// put round food icons on the page tint. Measured off the board instead of
+/// read off it, that is wrong: the chips are white rounded cards with the art
+/// inset, the same object the aisle map uses, and the catalogue's photographs
+/// bled to a disc's own edge turned the row into a band of dark pictures with
+/// no cards in it. Hence [CategoryTile], which is the shared one.
+///
+/// 64 against a 390dp phone is the board's 16% of the screen width, and with
+/// the list's own `Space.md` separator it lands on the board's pitch too - the
+/// 76 this used to be made every gap a card and a half wide.
+const double _kCategoryChip = 64;
 
 /// Narrower than a grid cell on purpose: the row should show a card and a half
 /// so it reads as scrollable without needing an affordance.
@@ -425,11 +406,12 @@ class _PromoBanner extends StatelessWidget {
           ),
         ),
         padding: const EdgeInsets.all(Space.lg),
-        // The reference card is 0.436 as tall as it is wide - on a 411dp phone
-        // with the screen's own margins that is 379 x 165 - and most of that
-        // height is the headline. Measured off the board rather than guessed;
-        // the card this replaced was ~126 and read as a strip.
-        constraints: const BoxConstraints(minHeight: 165),
+        // The reference card is 0.369 as tall as it is wide - 217 x 80 px on
+        // the board's 228px-wide screen, which on a 390dp phone is 358 x 132.
+        // The 165 this used to be came off a thumbnail and read 0.436; scanned
+        // pixel runs put the card a fifth shorter than that, and the budget
+        // below (16 + 33.6 + 2 + 24 + 8 + 36 + 16) is what lands on it.
+        constraints: const BoxConstraints(minHeight: 136),
         child: Row(
           children: <Widget>[
             Expanded(
@@ -439,7 +421,7 @@ class _PromoBanner extends StatelessWidget {
                 children: <Widget>[
                   Text(
                     'خصم حتى $percent%',
-                    style: text.headlineMedium?.copyWith(
+                    style: text.headlineSmall?.copyWith(
                       color: colors.onPrimary,
                       fontWeight: FontWeight.w800,
                     ),
@@ -451,7 +433,7 @@ class _PromoBanner extends StatelessWidget {
                       color: colors.onPrimary.withValues(alpha: 0.9),
                     ),
                   ),
-                  const SizedBox(height: Space.md),
+                  const SizedBox(height: Space.sm),
                   // An outlined white pill, which is what the reference draws.
                   // A *filled* white one is the heaviest thing on the card and
                   // pulls the eye off the headline it is supposed to follow.
@@ -480,25 +462,27 @@ class _PromoBanner extends StatelessWidget {
 
 /// The still life on the promotion card: the discounted product's own photo.
 ///
-/// A disc with a translucent white ring, matching the reference pack's art. When
-/// the deepest-discounted product carries a photograph that is what the disc
-/// shows - the honest version of the reference's generic basket, since a banner
-/// about an offer should picture the thing on offer. Products with no photo are
-/// the common case, so the fallback is the composed emoji basket the card used
-/// before: a row of produce over the basket glyph, which needs no asset bundle
-/// and renders identically on every device.
+/// A disc on a translucent white wash. When the deepest-discounted product
+/// carries a photograph that is what the disc shows - the honest version of the
+/// reference's generic basket, since a banner about an offer should picture the
+/// thing on offer. Products with no photo are the common case, so the fallback
+/// is the composed emoji basket the card used before: a row of produce over the
+/// basket glyph, which needs no asset bundle and renders identically on every
+/// device.
 ///
 /// The disc is what lets either sit on a coloured card: a rectangular photo
-/// pasted onto the gradient reads as a mistake, and the ring keeps a dark image
-/// from dissolving into the purple.
+/// pasted onto the gradient reads as a mistake. There is no ring - the board
+/// draws its still life with no outline at all, and a 2px stroke at this size is
+/// a second border competing with the card's own rounded edge.
 class _PromoArt extends StatelessWidget {
   const _PromoArt({required this.product});
 
   final Product product;
 
-  /// The reference's still life is about 45% of the card's width and nearly its
-  /// full height: 132 against a 165-tall card.
-  static const double _disc = 132;
+  /// 38% of the card's width on the board, which against the measured 358dp
+  /// card is 136 - but it also has to fit *inside* the card's 16dp padding, so
+  /// the binding constraint is the 136-tall card: 136 - 2 * 16 = 104.
+  static const double _disc = 104;
 
   @override
   Widget build(BuildContext context) {
@@ -510,7 +494,6 @@ class _PromoArt extends StatelessWidget {
       decoration: BoxDecoration(
         color: ink.withValues(alpha: 0.16),
         shape: BoxShape.circle,
-        border: Border.all(color: ink.withValues(alpha: 0.35), width: 2),
       ),
       clipBehavior: Clip.antiAlias,
       child: product.primaryImage == null
@@ -518,9 +501,12 @@ class _PromoArt extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  EmojiGlyph('🥬🍅🥕', size: 30),
+                  // Scaled with the disc. A glyph's line box is about 1.2x its
+                  // font size, so the old 30 + 4 + 58 measured ~110 and would
+                  // now overflow the 104 circle rather than merely fill it.
+                  EmojiGlyph('🥬🍅🥕', size: 24),
                   SizedBox(height: Space.xs),
-                  EmojiGlyph('🧺', size: 58),
+                  EmojiGlyph('🧺', size: 46),
                 ],
               ),
             )

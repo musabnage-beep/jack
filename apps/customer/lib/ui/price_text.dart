@@ -92,6 +92,12 @@ class DiscountBadge extends StatelessWidget {
       ),
       child: Text(
         '-${formatDiscountPercent(basisPoints)}',
+        // Pinned LTR. A leading `-` is a *neutral* character to the
+        // bidirectional algorithm, so in this app's RTL paragraphs it was
+        // reordered to the visual right and the badge printed "17٪-". The
+        // reference pack draws the sign on the number's left, which is also
+        // the only place a minus means anything.
+        textDirection: TextDirection.ltr,
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
           color: colors.onPrimary,
           fontWeight: FontWeight.w700,
