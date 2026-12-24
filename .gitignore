@@ -12,6 +12,9 @@ out/
 # turbo
 .turbo/
 
+# vercel cli - holds the project/org ids of whoever deployed last
+.vercel/
+
 # env & secrets
 .env
 .env.*

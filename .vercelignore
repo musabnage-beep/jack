@@ -1,0 +1,11 @@
+# What not to upload when deploying the API from this machine.
+#
+# Only apps/api is built, but the whole workspace has to come along: pnpm
+# installs from the root lockfile and would fail on a missing member. So the
+# dashboards stay. What goes are the things no Node build can read - the two
+# Flutter apps (hundreds of megabytes of Dart, Gradle and Xcode scaffolding,
+# none of it a workspace member) and the local Postgres data directory.
+apps/customer
+apps/driver
+apps/api/.pgdata
+docs
