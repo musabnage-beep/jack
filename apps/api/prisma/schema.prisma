@@ -11,6 +11,11 @@
 
 generator client {
   provider = "prisma-client-js"
+  // `native` is the engine for whoever runs `prisma generate`; the RHEL target is
+  // the one the serverless deployment runs on. Generating only `native` on a
+  // Linux CI box still produces a client that cannot start on Vercel, because
+  // their OpenSSL versions differ.
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
 datasource db {

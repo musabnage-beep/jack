@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Jack Market API</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #6c2bd9;
+        color: #fff;
+        font:
+          16px/1.6 system-ui,
+          sans-serif;
+        text-align: center;
+      }
+      a {
+        color: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      The only page this deployment serves. Every other path is rewritten to the
+      API function, so this exists purely to give the bare domain something to
+      answer with instead of a 404 - and to point at the health check.
+    -->
+    <main>
+      <h1>Jack Market API</h1>
+      <p><a href="/api/v1/health">/api/v1/health</a></p>
+    </main>
+  </body>
+</html>
