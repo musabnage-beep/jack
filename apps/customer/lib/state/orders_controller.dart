@@ -42,6 +42,33 @@ class OrdersController extends ChangeNotifier {
       if (order.isTrackable) order,
   ];
 
+  /// The most recently bought distinct products, newest order first, for the
+  /// home screen's "order again" shelf.
+  ///
+  /// Derived from the loaded pages for the same reason [trackable] is: page one
+  /// already holds the recent history, and a separate endpoint for "the usual"
+  /// does not exist.
+  ///
+  /// A [Map] keyed by product is what deduplicates, and it keeps insertion
+  /// order - so the first time a product is seen while walking newest-first is
+  /// the purchase that ends up on the shelf, and the customer who buys milk
+  /// every week is offered milk once rather than six times.
+  ///
+  /// Cancelled orders are skipped. Nothing in them was ever delivered, so they
+  /// are not evidence of anything the customer liked.
+  List<OrderItem> recentPurchases({required int limit}) {
+    final Map<String, OrderItem> seen = <String, OrderItem>{};
+    outer:
+    for (final Order order in _orders.valueOrNull ?? const <Order>[]) {
+      if (order.status == OrderStatus.cancelled) continue;
+      for (final OrderItem item in order.items) {
+        seen.putIfAbsent(item.productId, () => item);
+        if (seen.length == limit) break outer;
+      }
+    }
+    return seen.values.toList(growable: false);
+  }
+
   void setStatus(OrderStatus? value) {
     if (_status == value) return;
     _status = value;

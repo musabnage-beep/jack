@@ -5,15 +5,18 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/money.dart';
 import '../../data/catalog_repository.dart';
 import '../../models/branch.dart';
 import '../../models/cart.dart';
 import '../../models/catalog.dart';
 import '../../models/enums.dart';
+import '../../models/order.dart';
 import '../../state/async_value.dart';
 import '../../state/branch_controller.dart';
 import '../../state/cart_controller.dart';
 import '../../state/catalog_controller.dart';
+import '../../state/orders_controller.dart';
 import '../../state/session_controller.dart';
 import '../../theme/colors.dart';
 import '../../theme/tokens.dart';
@@ -48,6 +51,11 @@ class _HomeScreenState extends State<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(context.read<CatalogController>().load());
       unawaited(context.read<BranchController>().refreshSelected());
+      // Feeds the reorder shelf. Idempotent: [OrdersController.loadInitial]
+      // returns immediately once a page is in hand, so coming back to the home
+      // tab does not refetch the history, and the orders screen - which runs
+      // its own filtered controller - is unaffected either way.
+      unawaited(context.read<OrdersController>().loadInitial());
     });
   }
 
@@ -128,6 +136,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
 /// Everything above the "all products" grid, in the order the reference pack
 /// stacks it: the promotion, the aisles, the offers shelf.
+///
+/// Two things are stacked in front of that order. The store's terms go first
+/// because they are the questions a customer asks before deciding to shop at
+/// all - how long, how much, when is delivery free - and the reorder shelf goes
+/// above the editorial ones because a returning customer is usually after
+/// something they have already bought.
 class _HomeHeader extends StatelessWidget {
   const _HomeHeader();
 
@@ -136,8 +150,10 @@ class _HomeHeader extends StatelessWidget {
     return const Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        _StoreFacts(),
         _PromoBanner(),
         _CategoryStrip(),
+        _ReorderShelf(),
         _OffersSection(),
         Padding(
           padding: EdgeInsets.fromLTRB(
@@ -404,6 +420,20 @@ const double _kCategoryChip = 64;
 /// so it reads as scrollable without needing an affordance.
 const double _kOfferCardWidth = 176;
 
+/// The reorder tile's thumbnail, and with its padding the shelf's height.
+const double _kReorderThumb = 52;
+
+/// Wide enough for a two-line Arabic product name beside the thumbnail, and
+/// narrow enough that the second tile is visibly cut off at 390dp.
+const double _kReorderTileWidth = 196;
+
+/// How many past purchases the reorder shelf offers.
+///
+/// Six is two screens' worth of scrolling and no more: this is a shortcut for
+/// the things a customer buys every week, not a second copy of the history,
+/// which is one tab away and shows every order in full.
+const int _kReorderShelfLimit = 6;
+
 /// How many products the offers shelf shows.
 ///
 /// A shelf is an editorial choice, not a dump of everything that qualifies.
@@ -558,6 +588,289 @@ class _OffersSection extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The store's terms, as a strip under the search field.
+///
+/// Every figure here was already being parsed off the branch and shown nowhere:
+/// the customer only learned the delivery fee at the totals line and the minimum
+/// order at the moment checkout refused them. They are the three questions asked
+/// before deciding to shop at all, so they are answered before the first shelf.
+///
+/// Read off [BranchController] rather than passed in, because the branch button
+/// in the app bar can change all three without this screen rebuilding from the
+/// top.
+class _StoreFacts extends StatelessWidget {
+  const _StoreFacts();
+
+  @override
+  Widget build(BuildContext context) {
+    final Branch? branch = context.select<BranchController, Branch?>(
+      (BranchController branches) => branches.selected,
+    );
+    if (branch == null) return const SizedBox.shrink();
+
+    final JackColors colors = context.colors;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        kScreenPadding,
+        Space.lg,
+        kScreenPadding,
+        0,
+      ),
+      child: Material(
+        color: colors.surface,
+        borderRadius: Radii.cardRadius,
+        elevation: 1,
+        shadowColor: colors.overlay.withValues(alpha: 0.18),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Space.md),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: _Fact(
+                  icon: Icons.schedule_rounded,
+                  value: 'خلال ${branch.preparationMinutes} د',
+                  label: 'وقت التحضير',
+                ),
+              ),
+              const _FactDivider(),
+              Expanded(
+                child: _Fact(
+                  icon: Icons.delivery_dining_rounded,
+                  // Zero is a real answer and a good one, so it is words rather
+                  // than "0.00 ر.س" - a price of nothing reads as a bug.
+                  value: branch.deliveryFee == 0
+                      ? 'مجاني'
+                      : formatMoney(branch.deliveryFee),
+                  label: 'رسوم التوصيل',
+                ),
+              ),
+              const _FactDivider(),
+              Expanded(
+                child: _Fact(
+                  icon: Icons.shopping_basket_outlined,
+                  value: branch.minimumOrderAmount == 0
+                      ? 'بدون حد'
+                      : formatMoney(branch.minimumOrderAmount),
+                  label: 'الحد الأدنى',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One column of [_StoreFacts]: the glyph, the figure, what the figure is.
+class _Fact extends StatelessWidget {
+  const _Fact({required this.icon, required this.value, required this.label});
+
+  final IconData icon;
+  final String value;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Icon(icon, size: 20, color: colors.primary),
+        const SizedBox(height: Space.xs),
+        Text(
+          value,
+          maxLines: 1,
+          textAlign: TextAlign.center,
+          style: text.labelMedium?.copyWith(
+            color: colors.textPrimary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        Text(
+          label,
+          maxLines: 1,
+          textAlign: TextAlign.center,
+          style: text.labelSmall?.copyWith(color: colors.textTertiary),
+        ),
+      ],
+    );
+  }
+}
+
+/// The hairline between two facts. A [VerticalDivider] would need the row to
+/// have a height for it to fill, and the row's height is the tallest fact.
+class _FactDivider extends StatelessWidget {
+  const _FactDivider();
+
+  @override
+  Widget build(BuildContext context) =>
+      Container(width: 1, height: 32, color: context.colors.divider);
+}
+
+/// "اطلب مجدداً": the things this customer has bought before, one tap each.
+///
+/// A grocery basket is mostly the same basket every week, and finding six staple
+/// products again through the aisles is the slowest thing this app asks anyone
+/// to do. The history already has them.
+///
+/// Which purchases, and in what order, is [OrdersController.recentPurchases] -
+/// the controller owns the history, and the deduplication rule is worth a test
+/// of its own.
+class _ReorderShelf extends StatelessWidget {
+  const _ReorderShelf();
+
+  @override
+  Widget build(BuildContext context) {
+    final OrdersController orders = context.watch<OrdersController>();
+    final CartController cart = context.watch<CartController>();
+    final AppLocale locale = context.select<SessionController, AppLocale>(
+      (SessionController session) => session.locale,
+    );
+
+    final List<OrderItem> items = orders.recentPurchases(
+      limit: _kReorderShelfLimit,
+    );
+    // No shelf at all for a customer with no history, rather than an empty
+    // state: a first-time visitor should not be told they are missing one.
+    if (items.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const Padding(
+          padding: EdgeInsets.fromLTRB(
+            kScreenPadding,
+            Space.xl,
+            Space.sm,
+            Space.sm,
+          ),
+          child: _SectionHeader(title: 'اطلب مجدداً'),
+        ),
+        SizedBox(
+          height: _kReorderThumb + Space.sm * 2,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: kScreenPadding),
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const SizedBox(width: Space.md),
+            itemBuilder: (BuildContext context, int index) {
+              final OrderItem item = items[index];
+              return _ReorderTile(
+                item: item,
+                locale: locale,
+                busy: cart.isPending(item.productId),
+                onAdd: () => unawaited(cart.add(item.productId)),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One past purchase, as a single button that puts it back in the basket.
+///
+/// The `+` is drawn as part of the tile rather than as a control inside it, the
+/// same way the search field draws its scan frame. A product card has to carry
+/// two actions - open, and add - because its photograph is the thing being
+/// browsed; this tile is already the answer to "the usual?", so splitting it
+/// into a card that navigates and a button that adds would put a 36pt target
+/// inside a 196pt one for no second destination worth reaching.
+///
+/// That also means there is no ancestor [InkWell] under the spinner: while the
+/// request is in flight the tile has no `onTap` at all, so a second impatient
+/// tap lands on nothing instead of on whatever was behind it.
+class _ReorderTile extends StatelessWidget {
+  const _ReorderTile({
+    required this.item,
+    required this.locale,
+    required this.busy,
+    required this.onAdd,
+  });
+
+  final OrderItem item;
+  final AppLocale locale;
+  final bool busy;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+    final String name = item.name(locale);
+
+    return SizedBox(
+      width: _kReorderTileWidth,
+      child: Semantics(
+        button: true,
+        label: 'أضف $name إلى السلة',
+        excludeSemantics: true,
+        child: Material(
+          color: colors.surface,
+          borderRadius: Radii.cardRadius,
+          elevation: 1,
+          shadowColor: colors.overlay.withValues(alpha: 0.18),
+          child: InkWell(
+            onTap: busy ? null : onAdd,
+            borderRadius: Radii.cardRadius,
+            child: Padding(
+              padding: const EdgeInsets.all(Space.sm),
+              child: Row(
+                children: <Widget>[
+                  ProductImage(
+                    url: item.productImageUrl,
+                    size: _kReorderThumb,
+                    borderRadius: Radii.fieldRadius,
+                  ),
+                  const SizedBox(width: Space.sm),
+                  Expanded(
+                    child: Text(
+                      name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: colors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: Space.xs),
+                  SizedBox.square(
+                    dimension: 28,
+                    child: busy
+                        ? Padding(
+                            padding: const EdgeInsets.all(Space.xs),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.primary,
+                            ),
+                          )
+                        : DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: colors.primarySurface,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.add_rounded,
+                              size: 18,
+                              color: colors.onPrimarySurface,
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../core/money.dart';
+import '../state/branch_controller.dart';
 import '../state/cart_controller.dart';
 import '../theme/colors.dart';
 import '../theme/tokens.dart';
@@ -38,6 +40,12 @@ class AppShell extends StatelessWidget {
           (CartController cart) => (cart.itemCount, cart.value?.subtotal ?? 0),
         );
 
+    // Null at branches that never deliver free, which is the signal to draw no
+    // progress at all rather than a bar that can never fill.
+    final int? freeDeliveryThreshold = context.select<BranchController, int?>(
+      (BranchController branches) => branches.selected?.freeDeliveryThreshold,
+    );
+
     return Scaffold(
       body: navigationShell,
       bottomNavigationBar: Column(
@@ -54,6 +62,7 @@ class AppShell extends StatelessWidget {
                 ? _CartSummaryBar(
                     itemCount: cartCount,
                     subtotal: subtotal,
+                    freeDeliveryThreshold: freeDeliveryThreshold,
                     onTap: () => _onTap(cartIndex),
                   )
                 : const SizedBox(width: double.infinity),
@@ -77,21 +86,39 @@ class AppShell extends StatelessWidget {
 ///
 /// Hidden on the cart tab itself, where it would point at the screen the
 /// customer is already reading.
+///
+/// It also carries how far the basket is from free delivery, because that is a
+/// figure which only changes anything while the customer is still on the shelf.
+/// It used to be a line of prose on the cart screen - by which point the
+/// decision to stop shopping has already been made, and going back for one more
+/// item means leaving the screen they went there to finish.
 class _CartSummaryBar extends StatelessWidget {
   const _CartSummaryBar({
     required this.itemCount,
     required this.subtotal,
+    required this.freeDeliveryThreshold,
     required this.onTap,
   });
 
   final int itemCount;
   final int subtotal;
+
+  /// Halalas, or null at a branch that never delivers free.
+  final int? freeDeliveryThreshold;
+
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final JackColors colors = context.colors;
     final TextTheme text = Theme.of(context).textTheme;
+
+    final int? threshold = freeDeliveryThreshold;
+    final String? hint = threshold == null || threshold <= 0
+        ? null
+        : subtotal >= threshold
+        ? 'التوصيل مجاني لهذا الطلب'
+        : 'أضف ${formatMoney(threshold - subtotal)} لتحصل على توصيل مجاني';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -102,7 +129,9 @@ class _CartSummaryBar extends StatelessWidget {
       ),
       child: Semantics(
         button: true,
-        label: 'عرض السلة، $itemCount صنف',
+        label: hint == null
+            ? 'عرض السلة، $itemCount صنف'
+            : 'عرض السلة، $itemCount صنف. $hint',
         excludeSemantics: true,
         child: Material(
           color: colors.primary,
@@ -112,51 +141,116 @@ class _CartSummaryBar extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             borderRadius: Radii.fieldRadius,
-            child: SizedBox(
-              height: ControlHeight.md,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Space.md),
-                child: Row(
-                  children: <Widget>[
-                    Icon(
-                      Icons.shopping_cart_rounded,
-                      size: 20,
-                      color: colors.onPrimary,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.md),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  SizedBox(
+                    height: ControlHeight.md,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          Icons.shopping_cart_rounded,
+                          size: 20,
+                          color: colors.onPrimary,
+                        ),
+                        const SizedBox(width: Space.sm),
+                        Text(
+                          '$itemCount',
+                          style: text.labelLarge?.copyWith(
+                            color: colors.onPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: Space.md),
+                        Expanded(
+                          child: PriceText(
+                            subtotal,
+                            style: text.titleSmall,
+                            color: colors.onPrimary,
+                          ),
+                        ),
+                        Text(
+                          'عرض السلة',
+                          style: text.labelLarge?.copyWith(
+                            color: colors.onPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_left_rounded,
+                          size: 20,
+                          color: colors.onPrimary,
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: Space.sm),
-                    Text(
-                      '$itemCount',
-                      style: text.labelLarge?.copyWith(
-                        color: colors.onPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
+                  ),
+                  if (hint != null && threshold != null)
+                    _FreeDeliveryProgress(
+                      hint: hint,
+                      value: (subtotal / threshold).clamp(0.0, 1.0),
                     ),
-                    const SizedBox(width: Space.md),
-                    Expanded(
-                      child: PriceText(
-                        subtotal,
-                        style: text.titleSmall,
-                        color: colors.onPrimary,
-                      ),
-                    ),
-                    Text(
-                      'عرض السلة',
-                      style: text.labelLarge?.copyWith(
-                        color: colors.onPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Icon(
-                      Icons.chevron_left_rounded,
-                      size: 20,
-                      color: colors.onPrimary,
-                    ),
-                  ],
-                ),
+                ],
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// How close the basket is to free delivery, on the purple bar.
+///
+/// A bar rather than the sentence alone: "أضف 12.00 ر.س" is a number the
+/// customer has to hold against a total they cannot see, while a track that is
+/// four fifths full says the same thing at a glance. The words stay anyway -
+/// colour and length are not information on their own, and the exact figure is
+/// what decides which item goes in next.
+///
+/// Determinate, so there is no animation running underneath the shop. An
+/// indeterminate [LinearProgressIndicator] never stops, and a widget test would
+/// never settle.
+class _FreeDeliveryProgress extends StatelessWidget {
+  const _FreeDeliveryProgress({required this.hint, required this.value});
+
+  final String hint;
+
+  /// 0..1, already clamped: the basket can exceed the threshold.
+  final double value;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            hint,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: colors.onPrimary),
+          ),
+          const SizedBox(height: Space.xs),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(Radii.pill),
+            child: LinearProgressIndicator(
+              value: value,
+              minHeight: 4,
+              // Both ends of the track are the bar's own white at two
+              // opacities. Any other hue here would be a colour the brand does
+              // not have, on the one surface that is nothing but brand.
+              backgroundColor: colors.onPrimary.withValues(alpha: 0.28),
+              valueColor: AlwaysStoppedAnimation<Color>(colors.onPrimary),
+            ),
+          ),
+        ],
       ),
     );
   }
