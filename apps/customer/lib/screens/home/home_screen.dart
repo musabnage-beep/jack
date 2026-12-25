@@ -19,7 +19,6 @@ import '../../theme/tokens.dart';
 import '../../ui/brand_chrome.dart';
 import '../../ui/category_art.dart';
 import '../../ui/product_card.dart';
-import '../../ui/product_image.dart';
 import '../../ui/state_views.dart';
 import '../../ui/status_badge.dart';
 import '../catalog/product_grid.dart';
@@ -359,36 +358,27 @@ const int _kOfferShelfLimit = 5;
 /// flat 30% here would be an advertisement the shop never agreed to honour, and
 /// the customer would find that out at the totals line.
 ///
-/// So the headline is derived. The percentage is the deepest discount actually
-/// on the shelf right now, the second line says "منتجات مختارة" rather than
-/// "جميع المنتجات", and the products backing the claim are in the offers shelf
-/// further down - tappable, priced, and struck through by the server's own
-/// `compareAtPrice`. When nothing is discounted the banner is absent rather than
-/// empty: a purple card reading "خصم حتى 0%" is worse than no card at all.
+/// So the card no longer makes a claim at all. It is the brand banner the
+/// client supplied - basket, wordmark and the line "كل احتياجاتك .. في مكان
+/// واحد" - and the discounts it used to advertise live in the offers shelf
+/// further down, where every figure is priced and struck through by the
+/// server's own `compareAtPrice` rather than asserted in prose.
 ///
-/// The picture is a photograph, which is what the reference asks for and what
-/// this card could not do until the catalogue carried any. It is the deepest
-/// discounted product's own photograph rather than the reference's generic
-/// still life of a basket: the catalogue is the only source of imagery this app
-/// has, and a banner showing the actual bargain is the honest version of one
-/// showing a basket of groceries that are not on offer. See [_PromoArt].
+/// Drawing it was always the second-best option: the composed version had to
+/// invent a still life out of emoji because the catalogue was the only imagery
+/// this app had, and it could not reproduce the wordmark at all. The artwork
+/// is 1200 x 450, so an [AspectRatio] of 2.667 reproduces it exactly - at the
+/// measured 358dp card width that is 134 tall, within a dp of the 136 the
+/// drawn card was pinned to and of the reference board's own 0.369.
 class _PromoBanner extends StatelessWidget {
   const _PromoBanner();
 
+  /// The artwork's own 1200 x 450. Letting the card derive its height from
+  /// this is what keeps the basket from being cropped at any screen width.
+  static const double _aspect = 1200 / 450;
+
   @override
   Widget build(BuildContext context) {
-    final JackColors colors = context.colors;
-    final TextTheme text = Theme.of(context).textTheme;
-    final List<Product> offers = context.watch<ProductListController>().offers;
-
-    // The offers shelf arrives deepest-discount first, so the headline figure
-    // is the first product's. A sub-1% rounding - or an empty shelf - leaves
-    // the banner out rather than printing "خصم حتى 0%", which the dartdoc above
-    // calls worse than no card at all.
-    final Product? top = offers.isEmpty ? null : offers.first;
-    final int percent = (top?.discountBasisPoints ?? 0) ~/ 100;
-    if (top == null || percent < 1) return const SizedBox(height: Space.lg);
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         kScreenPadding,
@@ -396,126 +386,29 @@ class _PromoBanner extends StatelessWidget {
         kScreenPadding,
         0,
       ),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(Radii.xl2),
-          gradient: LinearGradient(
-            begin: AlignmentDirectional.topStart,
-            end: AlignmentDirectional.bottomEnd,
-            colors: <Color>[colors.primary, colors.secondary],
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(Radii.xl2),
+        child: Material(
+          color: context.colors.primary,
+          child: InkWell(
+            onTap: () => context.push('/products'),
+            child: AspectRatio(
+              aspectRatio: _aspect,
+              child: Image.asset(
+                'assets/images/promo_banner.webp',
+                fit: BoxFit.cover,
+                // The banner is the widest image on the page; decoding it at
+                // the full 1200 and letting the GPU downscale costs about four
+                // times the memory of decoding it at the size it is drawn.
+                cacheWidth:
+                    (MediaQuery.sizeOf(context).width *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round(),
+              ),
+            ),
           ),
         ),
-        padding: const EdgeInsets.all(Space.lg),
-        // The reference card is 0.369 as tall as it is wide - 217 x 80 px on
-        // the board's 228px-wide screen, which on a 390dp phone is 358 x 132.
-        // The 165 this used to be came off a thumbnail and read 0.436; scanned
-        // pixel runs put the card a fifth shorter than that, and the budget
-        // below (16 + 33.6 + 2 + 24 + 8 + 36 + 16) is what lands on it.
-        constraints: const BoxConstraints(minHeight: 136),
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    'خصم حتى $percent%',
-                    style: text.headlineSmall?.copyWith(
-                      color: colors.onPrimary,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: Space.xxs),
-                  Text(
-                    'على منتجات مختارة',
-                    style: text.bodyMedium?.copyWith(
-                      color: colors.onPrimary.withValues(alpha: 0.9),
-                    ),
-                  ),
-                  const SizedBox(height: Space.sm),
-                  // An outlined white pill, which is what the reference draws.
-                  // A *filled* white one is the heaviest thing on the card and
-                  // pulls the eye off the headline it is supposed to follow.
-                  OutlinedButton(
-                    onPressed: () => context.push('/products'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: colors.onPrimary,
-                      side: BorderSide(color: colors.onPrimary, width: 1.5),
-                      minimumSize: const Size(0, ControlHeight.sm),
-                      padding: const EdgeInsets.symmetric(horizontal: Space.lg),
-                      shape: const StadiumBorder(),
-                    ),
-                    child: const Text('تسوق الآن'),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: Space.md),
-            _PromoArt(product: top),
-          ],
-        ),
       ),
-    );
-  }
-}
-
-/// The still life on the promotion card: the discounted product's own photo.
-///
-/// A disc on a translucent white wash. When the deepest-discounted product
-/// carries a photograph that is what the disc shows - the honest version of the
-/// reference's generic basket, since a banner about an offer should picture the
-/// thing on offer. Products with no photo are the common case, so the fallback
-/// is the composed emoji basket the card used before: a row of produce over the
-/// basket glyph, which needs no asset bundle and renders identically on every
-/// device.
-///
-/// The disc is what lets either sit on a coloured card: a rectangular photo
-/// pasted onto the gradient reads as a mistake. There is no ring - the board
-/// draws its still life with no outline at all, and a 2px stroke at this size is
-/// a second border competing with the card's own rounded edge.
-class _PromoArt extends StatelessWidget {
-  const _PromoArt({required this.product});
-
-  final Product product;
-
-  /// 38% of the card's width on the board, which against the measured 358dp
-  /// card is 136 - but it also has to fit *inside* the card's 16dp padding, so
-  /// the binding constraint is the 136-tall card: 136 - 2 * 16 = 104.
-  static const double _disc = 104;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color ink = context.colors.onPrimary;
-
-    return Container(
-      width: _disc,
-      height: _disc,
-      decoration: BoxDecoration(
-        color: ink.withValues(alpha: 0.16),
-        shape: BoxShape.circle,
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: product.primaryImage == null
-          ? const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  // Scaled with the disc. A glyph's line box is about 1.2x its
-                  // font size, so the old 30 + 4 + 58 measured ~110 and would
-                  // now overflow the 104 circle rather than merely fill it.
-                  EmojiGlyph('🥬🍅🥕', size: 24),
-                  SizedBox(height: Space.xs),
-                  EmojiGlyph('🧺', size: 46),
-                ],
-              ),
-            )
-          : ProductImage(
-              url: product.primaryImage,
-              size: _disc,
-              fit: BoxFit.cover,
-              borderRadius: BorderRadius.circular(_disc / 2),
-            ),
     );
   }
 }
