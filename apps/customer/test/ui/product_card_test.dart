@@ -32,24 +32,29 @@ void main() {
     int quantityInCart = 0,
     bool busy = false,
     bool isPurchasable = true,
+    TextDirection textDirection = TextDirection.ltr,
+    VoidCallback? onTap,
     VoidCallback? onAdd,
     VoidCallback? onRemove,
   }) => tester.pumpWidget(
     MaterialApp(
       theme: AppTheme.light(),
-      home: Scaffold(
-        body: Center(
-          child: SizedBox(
-            width: 180,
-            height: 180 + kProductCardTextExtent,
-            child: ProductCard(
-              product: product(isPurchasable: isPurchasable),
-              locale: AppLocale.ar,
-              quantityInCart: quantityInCart,
-              busy: busy,
-              onTap: () {},
-              onAdd: onAdd ?? () {},
-              onRemove: onRemove,
+      home: Directionality(
+        textDirection: textDirection,
+        child: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 180,
+              height: 180 + kProductCardTextExtent,
+              child: ProductCard(
+                product: product(isPurchasable: isPurchasable),
+                locale: AppLocale.ar,
+                quantityInCart: quantityInCart,
+                busy: busy,
+                onTap: onTap ?? () {},
+                onAdd: onAdd ?? () {},
+                onRemove: onRemove,
+              ),
             ),
           ),
         ),
@@ -143,6 +148,45 @@ void main() {
     // quantity ends up two steps from where the customer meant it.
     expect(find.byIcon(Icons.remove_rounded), findsNothing);
     expect(find.byIcon(Icons.add_rounded), findsNothing);
+  });
+
+  testWidgets('a tap on the spinner does not open the product', (
+    WidgetTester tester,
+  ) async {
+    int opened = 0;
+    await pump(
+      tester,
+      quantityInCart: 1,
+      busy: true,
+      onTap: () => opened++,
+      onRemove: () {},
+    );
+
+    await tester.tap(find.byType(CircularProgressIndicator));
+    await tester.pump(Duration.zero);
+    // The chip has no button in it while the request is in flight, so without
+    // something absorbing the tap it reaches the card and navigates away -
+    // which is what tapping "+" twice in a row actually did.
+    expect(opened, 0);
+  });
+
+  testWidgets('right-to-left, the plus keeps the plain button\'s corner', (
+    WidgetTester tester,
+  ) async {
+    await pump(
+      tester,
+      quantityInCart: 2,
+      textDirection: TextDirection.rtl,
+      onRemove: () {},
+    );
+
+    // Two fixed-size icon boxes compared against each other, not text, so the
+    // test font's full-em glyphs cannot move the answer. The control is pinned
+    // by its `start` edge, which in RTL is the right one: put the minus first
+    // and it takes the spot the thumb just tapped.
+    final double plus = tester.getCenter(find.byIcon(Icons.add_rounded)).dx;
+    final double minus = tester.getCenter(find.byIcon(Icons.remove_rounded)).dx;
+    expect(plus, greaterThan(minus));
   });
 
   testWidgets('the grid placeholder lays out the same tiles', (

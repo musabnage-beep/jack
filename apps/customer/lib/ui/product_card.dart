@@ -220,9 +220,13 @@ class ProductCard extends StatelessWidget {
 ///
 /// The stepper replaces the `+` in place rather than appearing beside it, so
 /// the card's geometry never changes and a grid does not reflow as items go
-/// in. Its `+` also stays under the thumb that just pressed it - the chip
-/// grows away from that side, because growing towards it would move the button
-/// out from under a finger mid-tap.
+/// in.
+///
+/// The `+` is the Row's *first* child, which in this RTL app puts it on the
+/// right - the edge [PositionedDirectional.start] pins - so the chip grows
+/// leftward and the `+` stays exactly where the plain disc was. Measured on the
+/// live build, the other order hands that spot to the delete button, and a
+/// second tap meant as "make it two" empties the line instead.
 class _CartControl extends StatelessWidget {
   const _CartControl({
     required this.enabled,
@@ -257,57 +261,67 @@ class _CartControl extends StatelessWidget {
     return Semantics(
       container: true,
       label: quantity > 0 ? 'في السلة: $quantity' : null,
-      child: SizedBox(
-        height: _diameter,
-        child: Material(
-          color: active ? colors.primary : colors.surfaceMuted,
-          shape: const StadiumBorder(),
-          elevation: 2,
-          shadowColor: colors.overlay.withValues(alpha: 0.45),
-          child: busy
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-                  child: Center(
-                    child: SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colors.onPrimary,
-                      ),
-                    ),
-                  ),
-                )
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    if (stepping) ...<Widget>[
-                      // One at a time rather than one tap to empty: the
-                      // customer who meant to go from 3 to 2 and lost the lot
-                      // has to find the product again. The basket screen is
-                      // where a line gets deleted outright.
-                      _Step(
-                        icon: quantity > 1
-                            ? Icons.remove_rounded
-                            : Icons.delete_outline_rounded,
-                        label: quantity > 1 ? 'إنقاص' : 'إزالة من السلة',
-                        onPressed: decrement,
-                      ),
-                      Text(
-                        '$quantity',
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+      // While the spinner is up the chip has no button in it, so the tap would
+      // otherwise reach the card's own InkWell and open the product page -
+      // which is what a customer tapping "+" twice in a row actually got. An
+      // `AbsorbPointer` cannot help here: the InkWell is an *ancestor*, so it
+      // is on the hit-test path either way. A recogniser is, because the
+      // innermost member of the arena wins the tap.
+      child: GestureDetector(
+        onTap: busy ? () {} : null,
+        child: SizedBox(
+          height: _diameter,
+          child: Material(
+            color: active ? colors.primary : colors.surfaceMuted,
+            shape: const StadiumBorder(),
+            elevation: 2,
+            shadowColor: colors.overlay.withValues(alpha: 0.45),
+            child: busy
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                    child: Center(
+                      child: SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
                           color: colors.onPrimary,
-                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                    ],
-                    _Step(
-                      icon: Icons.add_rounded,
-                      label: 'أضف إلى السلة',
-                      onPressed: active ? onAdd : null,
-                      tint: active ? colors.onPrimary : colors.textDisabled,
                     ),
-                  ],
-                ),
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _Step(
+                        icon: Icons.add_rounded,
+                        label: 'أضف إلى السلة',
+                        onPressed: active ? onAdd : null,
+                        tint: active ? colors.onPrimary : colors.textDisabled,
+                      ),
+                      if (stepping) ...<Widget>[
+                        Text(
+                          '$quantity',
+                          style: Theme.of(context).textTheme.labelLarge
+                              ?.copyWith(
+                                color: colors.onPrimary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                        ),
+                        // One at a time rather than one tap to empty: the
+                        // customer who meant to go from 3 to 2 and lost the lot
+                        // has to find the product again. The basket screen is
+                        // where a line gets deleted outright.
+                        _Step(
+                          icon: quantity > 1
+                              ? Icons.remove_rounded
+                              : Icons.delete_outline_rounded,
+                          label: quantity > 1 ? 'إنقاص' : 'إزالة من السلة',
+                          onPressed: decrement,
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
         ),
       ),
     );
