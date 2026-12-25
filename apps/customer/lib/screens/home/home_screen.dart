@@ -10,6 +10,7 @@ import '../../models/branch.dart';
 import '../../models/cart.dart';
 import '../../models/catalog.dart';
 import '../../models/enums.dart';
+import '../../state/async_value.dart';
 import '../../state/branch_controller.dart';
 import '../../state/cart_controller.dart';
 import '../../state/catalog_controller.dart';
@@ -19,6 +20,7 @@ import '../../theme/tokens.dart';
 import '../../ui/brand_chrome.dart';
 import '../../ui/category_art.dart';
 import '../../ui/product_card.dart';
+import '../../ui/product_image.dart';
 import '../../ui/state_views.dart';
 import '../../ui/status_badge.dart';
 import '../catalog/product_grid.dart';
@@ -270,7 +272,18 @@ class _CategoryStrip extends StatelessWidget {
     final List<Category> categories =
         catalog.categories.valueOrNull ?? <Category>[];
 
-    if (categories.isEmpty) return const SizedBox(height: Space.md);
+    if (categories.isEmpty) {
+      // "Still fetching" is not the same as "this store has no aisles". The
+      // strip used to collapse to a 12pt gap either way, so the whole page
+      // below it jumped down by 112 once the categories landed. Idle counts as
+      // fetching: the load is kicked off in a post-frame callback, so there is
+      // always one frame of it before the request is even in flight.
+      return switch (catalog.categories) {
+        AsyncIdle<List<Category>>() ||
+        AsyncLoading<List<Category>>() => const _CategoryStripSkeleton(),
+        _ => const SizedBox(height: Space.md),
+      };
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -318,6 +331,54 @@ class _CategoryStrip extends StatelessWidget {
                 ),
               );
             },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The aisle strip before the aisles arrive: the same title, the same row
+/// height, grey chips where the art will be.
+///
+/// Laid out rather than scrollable - it is a placeholder, and six chips are
+/// more than any phone shows at once.
+class _CategoryStripSkeleton extends StatelessWidget {
+  const _CategoryStripSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const Padding(
+          padding: EdgeInsets.fromLTRB(
+            kScreenPadding,
+            Space.lg,
+            Space.sm,
+            Space.sm,
+          ),
+          child: _SectionHeader(title: 'الأقسام'),
+        ),
+        SizedBox(
+          height: 112,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: kScreenPadding),
+            itemCount: 6,
+            separatorBuilder: (_, _) => const SizedBox(width: Space.md),
+            itemBuilder: (BuildContext context, int index) => const Column(
+              children: <Widget>[
+                Skeleton(
+                  width: _kCategoryChip,
+                  height: _kCategoryChip,
+                  radius: Radii.lg,
+                ),
+                SizedBox(height: Space.sm),
+                Skeleton(width: 44, height: 10),
+              ],
+            ),
           ),
         ),
       ],
@@ -478,16 +539,19 @@ class _OffersSection extends StatelessWidget {
             separatorBuilder: (_, _) => const SizedBox(width: Space.md),
             itemBuilder: (BuildContext context, int index) {
               final Product product = offers[index];
+              final int inCart = basket?.quantityOf(product.id) ?? 0;
               return SizedBox(
                 width: _kOfferCardWidth,
                 child: ProductCard(
                   product: product,
                   locale: locale,
                   art: artFor(categories, product),
-                  quantityInCart: basket?.quantityOf(product.id) ?? 0,
+                  quantityInCart: inCart,
                   busy: cart.isPending(product.id),
                   onTap: () => context.push('/product/${product.id}'),
                   onAdd: () => unawaited(cart.add(product.id)),
+                  onRemove: () =>
+                      unawaited(cart.setQuantity(product.id, inCart - 1)),
                 ),
               );
             },

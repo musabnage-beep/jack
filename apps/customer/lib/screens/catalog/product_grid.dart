@@ -100,6 +100,7 @@ class _ProductGridState extends State<ProductGrid> {
             description: 'جرّب تصنيفاً آخر أو ابحث باسم مختلف',
             icon: Icons.search_off_rounded,
           ),
+      loading: ProductGridSkeleton(padding: widget.padding),
       builder: (BuildContext context, List<Product> list) => RefreshIndicator(
         onRefresh: controller.refresh,
         child: CustomScrollView(
@@ -113,14 +114,19 @@ class _ProductGridState extends State<ProductGrid> {
                 itemCount: list.length,
                 itemBuilder: (BuildContext context, int index) {
                   final Product product = list[index];
+                  final int inCart = basket?.quantityOf(product.id) ?? 0;
                   return ProductCard(
                     product: product,
                     locale: locale,
                     art: artFor(categories, product),
-                    quantityInCart: basket?.quantityOf(product.id) ?? 0,
+                    quantityInCart: inCart,
                     busy: cart.isPending(product.id),
                     onTap: () => context.push('/product/${product.id}'),
                     onAdd: () => unawaited(cart.add(product.id)),
+                    // Zero removes the line - the server's contract - so one
+                    // call covers both "make it two" and "take it out".
+                    onRemove: () =>
+                        unawaited(cart.setQuantity(product.id, inCart - 1)),
                   );
                 },
               ),

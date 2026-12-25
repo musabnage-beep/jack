@@ -25,6 +25,7 @@ class ProductCard extends StatelessWidget {
     required this.onAdd,
     super.key,
     this.art,
+    this.onRemove,
     this.quantityInCart = 0,
     this.busy = false,
   });
@@ -33,6 +34,15 @@ class ProductCard extends StatelessWidget {
   final AppLocale locale;
   final VoidCallback onTap;
   final VoidCallback onAdd;
+
+  /// Takes one back out. When given, the add button becomes a stepper as soon
+  /// as the product is in the basket.
+  ///
+  /// Optional because the screens that only ever *add* - a promo shelf, a
+  /// search result the customer is skimming - pass nothing and keep the plain
+  /// `+`. Where it is wired, correcting a mis-tap costs one tap instead of a
+  /// trip to the basket, which is the single most-repeated action in the app.
+  final VoidCallback? onRemove;
 
   /// The art of the aisle this product sits in, used when it has no photograph
   /// - which, in this catalogue, is all of them.
@@ -129,11 +139,12 @@ class ProductCard extends StatelessWidget {
                     PositionedDirectional(
                       bottom: Space.sm,
                       start: Space.sm,
-                      child: _AddButton(
+                      child: _CartControl(
                         enabled: available,
                         busy: busy,
                         quantity: quantityInCart,
-                        onPressed: onAdd,
+                        onAdd: onAdd,
+                        onRemove: onRemove,
                       ),
                     ),
                   ],
@@ -204,18 +215,28 @@ class ProductCard extends StatelessWidget {
   }
 }
 
-class _AddButton extends StatelessWidget {
-  const _AddButton({
+/// The control in the photograph's corner: a `+` until the product is in the
+/// basket, then a stepper.
+///
+/// The stepper replaces the `+` in place rather than appearing beside it, so
+/// the card's geometry never changes and a grid does not reflow as items go
+/// in. Its `+` also stays under the thumb that just pressed it - the chip
+/// grows away from that side, because growing towards it would move the button
+/// out from under a finger mid-tap.
+class _CartControl extends StatelessWidget {
+  const _CartControl({
     required this.enabled,
     required this.busy,
     required this.quantity,
-    required this.onPressed,
+    required this.onAdd,
+    required this.onRemove,
   });
 
   final bool enabled;
   final bool busy;
   final int quantity;
-  final VoidCallback onPressed;
+  final VoidCallback onAdd;
+  final VoidCallback? onRemove;
 
   /// Under the 48 the touch-target rule asks for, deliberately: the button is
   /// over the product's photograph and a 48pt disc covers a quarter of a card
@@ -227,15 +248,15 @@ class _AddButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final JackColors colors = context.colors;
     final bool active = enabled && !busy;
-    final bool inCart = quantity > 0;
+    final VoidCallback? decrement = onRemove;
+    final bool stepping = quantity > 0 && decrement != null;
 
-    // Sits on the photograph now, so it is filled rather than tinted and it
+    // Sits on the photograph, so it is filled rather than tinted and it
     // carries a shadow: a pale lilac chip is legible on white and invisible on
     // a picture of a lemon.
     return Semantics(
-      button: true,
-      enabled: active,
-      label: inCart ? 'في السلة: $quantity' : 'أضف إلى السلة',
+      container: true,
+      label: quantity > 0 ? 'في السلة: $quantity' : null,
       child: SizedBox(
         height: _diameter,
         child: Material(
@@ -243,45 +264,86 @@ class _AddButton extends StatelessWidget {
           shape: const StadiumBorder(),
           elevation: 2,
           shadowColor: colors.overlay.withValues(alpha: 0.45),
-          child: InkWell(
-            onTap: active ? onPressed : null,
-            customBorder: const StadiumBorder(),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: inCart ? Space.sm : Space.xs,
-              ),
-              child: Center(
-                child: busy
-                    ? SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: colors.onPrimary,
-                        ),
-                      )
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            Icons.add_rounded,
-                            size: 20,
-                            color: active
-                                ? colors.onPrimary
-                                : colors.textDisabled,
-                          ),
-                          if (inCart) ...<Widget>[
-                            const SizedBox(width: Space.xxs),
-                            Text(
-                              '$quantity',
-                              style: Theme.of(context).textTheme.labelMedium
-                                  ?.copyWith(color: colors.onPrimary),
-                            ),
-                          ],
-                        ],
+          child: busy
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                  child: Center(
+                    child: SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colors.onPrimary,
                       ),
-              ),
-            ),
-          ),
+                    ),
+                  ),
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (stepping) ...<Widget>[
+                      // One at a time rather than one tap to empty: the
+                      // customer who meant to go from 3 to 2 and lost the lot
+                      // has to find the product again. The basket screen is
+                      // where a line gets deleted outright.
+                      _Step(
+                        icon: quantity > 1
+                            ? Icons.remove_rounded
+                            : Icons.delete_outline_rounded,
+                        label: quantity > 1 ? 'إنقاص' : 'إزالة من السلة',
+                        onPressed: decrement,
+                      ),
+                      Text(
+                        '$quantity',
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: colors.onPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                    _Step(
+                      icon: Icons.add_rounded,
+                      label: 'أضف إلى السلة',
+                      onPressed: active ? onAdd : null,
+                      tint: active ? colors.onPrimary : colors.textDisabled,
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One half of the stepper. Square so the two sides balance, and clipped to a
+/// circle so the ripple does not spill past the stadium it sits in.
+class _Step extends StatelessWidget {
+  const _Step({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.tint,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final Color? tint;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      label: label,
+      excludeSemantics: true,
+      child: InkResponse(
+        onTap: onPressed,
+        radius: _CartControl._diameter / 2,
+        containedInkWell: true,
+        customBorder: const CircleBorder(),
+        child: SizedBox.square(
+          dimension: _CartControl._diameter,
+          child: Icon(icon, size: 18, color: tint ?? context.colors.onPrimary),
         ),
       ),
     );
@@ -347,4 +409,82 @@ class ProductGridDelegate extends SliverGridDelegate {
 
   @override
   bool shouldRelayout(ProductGridDelegate oldDelegate) => false;
+}
+
+/// What a product grid looks like before the products arrive.
+///
+/// Built on the same [ProductGridDelegate] as the real thing, so the grey
+/// tiles stand exactly where the cards will. That is the whole point: a
+/// spinner in the middle of an empty page tells the customer to wait, while a
+/// laid-out page tells them what they are about to get and then fills it in
+/// without moving anything.
+class ProductGridSkeleton extends StatelessWidget {
+  const ProductGridSkeleton({
+    super.key,
+    this.itemCount = 6,
+    this.padding = const EdgeInsets.all(kScreenPadding),
+  });
+
+  final int itemCount;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.builder(
+      padding: padding,
+      // It is a placeholder, not content. Letting it scroll would let the
+      // customer drag a page of grey boxes around.
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const ProductGridDelegate(),
+      itemCount: itemCount,
+      itemBuilder: (BuildContext context, int index) =>
+          const _ProductCardSkeleton(),
+    );
+  }
+}
+
+class _ProductCardSkeleton extends StatelessWidget {
+  const _ProductCardSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+
+    return Material(
+      color: colors.surface,
+      borderRadius: Radii.cardRadius,
+      elevation: 1,
+      shadowColor: colors.textPrimary.withValues(alpha: 0.30),
+      surfaceTintColor: Colors.transparent,
+      child: ClipRRect(
+        borderRadius: Radii.cardRadius,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const AspectRatio(aspectRatio: 1, child: Skeleton(radius: 0)),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Space.sm,
+                  Space.md,
+                  Space.sm,
+                  Space.md,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: const <Widget>[
+                    Skeleton(height: 12),
+                    SizedBox(height: Space.sm),
+                    Skeleton(width: 70, height: 12),
+                    Spacer(),
+                    Skeleton(width: 56, height: 14),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

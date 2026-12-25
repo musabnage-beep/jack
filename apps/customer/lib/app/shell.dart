@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../state/cart_controller.dart';
 import '../theme/colors.dart';
 import '../theme/tokens.dart';
+import '../ui/price_text.dart';
 
 /// The five destinations, and the frame that holds them.
 ///
@@ -30,16 +31,132 @@ class AppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final int cartCount = context.select<CartController, int>(
-      (CartController cart) => cart.itemCount,
-    );
+    // One `select` over a record rather than two: a record compares by value,
+    // so the shell still rebuilds only when one of the two figures moves.
+    final (int cartCount, int subtotal) = context
+        .select<CartController, (int, int)>(
+          (CartController cart) => (cart.itemCount, cart.value?.subtotal ?? 0),
+        );
 
     return Scaffold(
       body: navigationShell,
-      bottomNavigationBar: JackNavBar(
-        currentIndex: navigationShell.currentIndex,
-        cartCount: cartCount,
-        onTap: _onTap,
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          // Animated so the page above it is not snapped upward the instant the
+          // first item goes in. Not a repeating animation, so it still settles
+          // in a widget test.
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            alignment: Alignment.bottomCenter,
+            child: cartCount > 0 && navigationShell.currentIndex != cartIndex
+                ? _CartSummaryBar(
+                    itemCount: cartCount,
+                    subtotal: subtotal,
+                    onTap: () => _onTap(cartIndex),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+          JackNavBar(
+            currentIndex: navigationShell.currentIndex,
+            cartCount: cartCount,
+            onTap: _onTap,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The basket, kept in view wherever the customer wanders.
+///
+/// The badge on the cart tab says *how many*; it cannot say *how much*, and
+/// "how much" is the figure that decides whether someone keeps shopping. This
+/// is the one place the running total is visible without leaving the shelf.
+///
+/// Hidden on the cart tab itself, where it would point at the screen the
+/// customer is already reading.
+class _CartSummaryBar extends StatelessWidget {
+  const _CartSummaryBar({
+    required this.itemCount,
+    required this.subtotal,
+    required this.onTap,
+  });
+
+  final int itemCount;
+  final int subtotal;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final JackColors colors = context.colors;
+    final TextTheme text = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        kScreenPadding,
+        Space.sm,
+        kScreenPadding,
+        Space.sm,
+      ),
+      child: Semantics(
+        button: true,
+        label: 'عرض السلة، $itemCount صنف',
+        excludeSemantics: true,
+        child: Material(
+          color: colors.primary,
+          borderRadius: Radii.fieldRadius,
+          elevation: 3,
+          shadowColor: colors.overlay.withValues(alpha: 0.35),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: Radii.fieldRadius,
+            child: SizedBox(
+              height: ControlHeight.md,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.md),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.shopping_cart_rounded,
+                      size: 20,
+                      color: colors.onPrimary,
+                    ),
+                    const SizedBox(width: Space.sm),
+                    Text(
+                      '$itemCount',
+                      style: text.labelLarge?.copyWith(
+                        color: colors.onPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: Space.md),
+                    Expanded(
+                      child: PriceText(
+                        subtotal,
+                        style: text.titleSmall,
+                        color: colors.onPrimary,
+                      ),
+                    ),
+                    Text(
+                      'عرض السلة',
+                      style: text.labelLarge?.copyWith(
+                        color: colors.onPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_left_rounded,
+                      size: 20,
+                      color: colors.onPrimary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
